@@ -3626,6 +3626,24 @@ function choosePatient(state, unit, previous) {
   return patient;
 }
 
+/** 메딕이 맞은 뒤 치료하며 물러나는 시간(초). */
+const MEDIC_KITE_HIT = Number(globalThis.process?.env?.MKH ?? 1);
+
+/** 메딕이 물러날 상대: 자기를 칠 수 있는 적 가운데 그 사거리(+1.5칸) 안으로 가장 깊이 들어온 적. */
+function medicThreat(state, unit) {
+  let threat = null;
+  let depth = 0;
+  for (const other of state.units) {
+    if (other.side === unit.side || other.hp <= 0 || other.group === "cargo" || !STW_UNITS[other.type].damage || !canHit(other, unit) || !stwDetected(state, other, unit.side)) continue;
+    const inside = unitRange(state, other) + 1.5 - distance(other.x, other.y, unit.x, unit.y);
+    if (inside > depth) {
+      depth = inside;
+      threat = other;
+    }
+  }
+  return threat;
+}
+
 function medicStep(state, unit, plan, dt) {
   const def = STW_UNITS.medic;
   const patient = choosePatient(state, unit, unit.healTargetId);
@@ -3643,6 +3661,21 @@ function medicStep(state, unit, plan, dt) {
       patient.hp = Math.min(patient.maxHp, patient.hp + def.heal * dt);
       unit.healTargetId = patient.id;
       unit.heading = Math.atan2(patient.y - unit.y, patient.x - unit.x);
+      // 치료하며 물러나기: 메딕 자신이 방금(MEDIC_KITE_HIT초 안) 맞았으면 치료를 이어 가며 자기를 칠 수 있는 적에게서 물러난다.
+      // 치료하던 아군이 치료 사거리 안에 남는 걸음만 걷는다(메딕끼리면 함께 물러나니 그대로 걷는다). 예전에는 맞는 중에도 제자리에 서서,
+      // 모인 메딕들이 서로 치료하며 해병 사거리 안에서 전멸했다. 맞지 않을 때(적이 앞줄 해병을 칠 때)는 지금처럼 서서 치료한다.
+      // 치료를 1초씩 묶어 그 사이에만 걷는 방식(해병의 물러나며 쏘기처럼)은 같은 치료량인데도 해병 16 + 메딕 4가 해병 16 + 메딕 4에게
+      // 남은 체력 20% → 9%로 졌다. 메딕이 맞을 때만 걷게 해도 질럿 8 상대 21% → 12%였다.
+      if (unit.hitAt !== undefined && state.time - unit.hitAt < MEDIC_KITE_HIT) {
+        const threat = medicThreat(state, unit);
+        // 자기보다 빠른 적(발업 저글링·질럿 등)에게서는 물러나도 따라붙어 치료만 끊기므로 서서 치료한다.
+        if (threat && unitSpeed(state, threat) <= unitSpeed(state, unit)) {
+          const away = Math.atan2(unit.y - threat.y, unit.x - threat.x);
+          const step = def.speed * dt;
+          const next = { x: unit.x + Math.cos(away) * step, y: unit.y + Math.sin(away) * step };
+          if (patient.type === "medic" || distance(next.x, next.y, patient.x, patient.y) <= def.healRange) moveToward(unit, next.x + Math.cos(away), next.y + Math.sin(away), def.speed, dt);
+        }
+      }
       return;
     }
     moveToward(unit, patient.x, patient.y, def.speed, dt);
