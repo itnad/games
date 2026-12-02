@@ -38,6 +38,8 @@ test("주기·재사용 값은 엔진 수치 함수에서 그대로 온다", () 
   assert.deepEqual(skill("net").cadence.values, MUDFLAT_STAT_TABLE_LEVELS.map((level) => formatStatNumber(mudflatNetThrowStats(level).interval)));
   assert.equal(skill("smash").cadence.label, "재사용(초)");
   assert.deepEqual(skill("rock-lift").cadence.values, ["14", "13", "12", "10", "9", "8"]);
+  assert.deepEqual(skill("fireball").cadence.values, ["0.8", "0.8", "0.8", "0.8", "0.8", "0.8"], "파이어볼은 레벨과 무관하게 0.8초");
+  assert.deepEqual(skill("chain-lightning").cadence.values, ["2.5", "2", "1.6", "1.3", "1.1", "1"]);
   assert.deepEqual(rowOf("guard-basket", "흡입 반경(px)").values, ["360", "450", "540", "640", "760", "화면"]);
   assert.deepEqual(rowOf("frost-wave", "둔화").values, ["40%", "45%", "50%", "55%", "60%", "빙결"]);
   assert.deepEqual(rowOf("smash", "연쇄 50%").values, ["–", "–", "–", "–", "○", "○"]);

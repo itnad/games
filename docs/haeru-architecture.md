@@ -45,7 +45,7 @@
 - `Campaign.gemsCollected`는 플레이어에게 실제로 도착한 경험치 보석의 캠페인 누적 수입니다. 런타임 `gemsCollected`가 원정 중 올라가고 단계 성공 시 되돌려 씁니다. 소쿠리의 달인 상태(`guardBasketPullClock`, `guardBasketCharges`, `guardBasketRechargeClock`, `guardBasketFlashLife`, `guardBasketInvulnerable`)는 런타임에만 있으며 이어하기 저장에 포함되고, 예전 저장은 0과 완충 1회로 보완합니다.
 - 런타임은 `skillInventory`(인벤토리 전체)와 `activeSkills`를 들고 다니고, 효과 계산이 읽는 `runtime.levels`에는 기본 기술과 활성 기술만 남깁니다. 단계 성공 시 `skillInventory`와 `activeSkills`를 캠페인에 되돌려 씁니다. 이어하기 저장은 세 값을 모두 담고, `decodeMudflatRun`은 예전 저장의 `levels`를 인벤토리로 보고 활성 목록을 보완합니다.
 - `Runtime`: 진행 중 원정의 플레이어, 월드 엔티티, 타이머, 이펙트, `seed`, `rngState`입니다.
-- `Hud`: 화면 표시용 축약 상태입니다. `levels`에는 활성 기술만 있고, 보조 목표 카운터용 `rocksFlipped`와 보관 중인 기술 수 `storedSkillCount`를 함께 복사합니다. 기술 상세 패널(`mudflatSkillDetail`)은 호미봇·건곤대나이 문구에 호미질·돌뒤집개 레벨을 함께 받아 "결과 등급 기준"을 표시합니다.
+- `Hud`: 화면 표시용 축약 상태입니다. `levels`에는 작동 중인 기술(기본 + 활성)만, `inventoryLevels`에는 보관 기술까지 포함한 기술 인벤토리 전체가 있습니다. 레벨업 선택지와 일시정지 화면의 레벨은 `inventoryLevels`로 표시합니다(활성 레벨로 표시하면 보관 기술이 `Lv.0`으로 보여 초기화된 것처럼 보임). 보조 목표 카운터용 `rocksFlipped`와 보관 중인 기술 수 `storedSkillCount`를 함께 복사합니다. 기술 상세 패널(`mudflatSkillDetail`)은 호미봇·건곤대나이 문구에 호미질·돌뒤집개 레벨을 함께 받아 "결과 등급 기준"을 표시합니다.
 - `choiceIds`, `nextSequence`: 기술 선택 복원과 엔티티 ID 충돌 방지용입니다.
 
 런타임의 새 필드는 저장 템플릿 검사 대상입니다. 이전 저장에도 기본값을 줄 수 있는 필드는 `decodeMudflatRun`에서 명시적으로 보완하고 테스트합니다. 의미가 달라져 안전하게 변환할 수 없으면 저장 버전을 올립니다.
