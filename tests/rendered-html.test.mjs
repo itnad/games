@@ -2686,6 +2686,17 @@ test("uses an invisible relative-drag joystick for Mudflat Survivor", async () =
   assert.match(styles, /\.ms-camp-skill-levels :is\(span,button\)\{min-width:0;padding:27px 9px 8px;[^}]*align-content:start;/);
   assert.match(styles, /\.ms-pause-skills>div\{display:grid;[^}]*grid-auto-rows:1fr;/);
   assert.match(styles, /\.ms-pause-skills span\{min-width:0;padding:27px 8px 7px;[^}]*align-content:start;/);
+  // 기술 스탯표(/haeru-dev)와 게임이 같은 공식을 쓰도록 뜰채·쓸어담기·장화 수치는 엔진 도우미로만 계산한다.
+  assert.match(source, /damage: mudflatNetThrowStats\(netLevel\)\.damage \* toolPower,/);
+  assert.match(source, /runtime\.netClock = mudflatNetThrowStats\(netLevel\)\.interval;/);
+  assert.equal((source.match(/mudflatPickupRadius\(runtime\.levels\.basket \?\? 0, runtime\.equipment\.cooler \?\? 0\)/g) ?? []).length, 2);
+  assert.equal((source.match(/mudflatBootsSpeedMultiplier\(runtime\.levels\.boots \?\? 0\)/g) ?? []).length, 2);
+  assert.match(source, /const mudRelief = mudflatBootsMudRelief\(mudBootLevel\);/);
+  assert.doesNotMatch(source, /6 \+ netLevel \* 4|1\.5 - netLevel \* \.14|levels\.basket \?\? 0\) \* 24|levels\.boots \?\? 0\) \* \.09/);
+  const devToolsSource = await readFile(new URL("../app/mudflat-dev-tools.tsx", import.meta.url), "utf8");
+  assert.match(devToolsSource, /const SKILL_STAT_TABLE = mudflatSkillStatTable\(\);/);
+  assert.match(devToolsSource, /<section className="mudflat-dev-stats" aria-label="기술 스탯표">/);
+  assert.match(styles, /\.mudflat-dev-stat-scroll\{max-width:100%;overflow-x:auto;/);
   // 감독 로그의 "이동 명령 중 정체"는 2초 창 대부분을 실제로 움직이라는 명령으로 보냈을 때만 남긴다(호미질을 마치고 막 출발한 순간은 제외).
   assert.match(source, /displacement < 10 && supervisorMotionIdle < \.5/);
   assert.match(source, /supervisorMotionClock \+= 2;\n\s*supervisorMotionIdle = 0;/);

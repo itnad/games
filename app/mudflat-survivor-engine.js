@@ -1068,6 +1068,38 @@ export function mudflatNetStats(level = 0) {
   };
 }
 
+// 뜰채 던지기: 레벨마다 피해 +4, 던지는 간격 0.14초 단축(최소 0.48초). 장갑 위력 배율은 게임 쪽에서 곱한다.
+export function mudflatNetThrowStats(level = 0) {
+  const safeLevel = Math.max(0, Math.floor(Number(level) || 0));
+  if (safeLevel === 0) return { damage: 0, interval: Infinity };
+  return { damage: 6 + safeLevel * 4, interval: Math.max(.48, 1.5 - safeLevel * .14) };
+}
+
+// 쓸어담기 흡입 반경: 기본 50px + 쓸어담기 Lv당 24px + 아이스박스 Lv당 12px.
+export function mudflatPickupRadius(basketLevel = 0, coolerLevel = 0) {
+  return 50 + Math.max(0, Number(basketLevel) || 0) * 24 + Math.max(0, Number(coolerLevel) || 0) * 12;
+}
+
+// 갯벌 장화: 이동 속도 Lv당 +9%, 깊은 펄 완화는 Lv당 0.11(최대 0.72, 장화와 장화형 장비 중 높은 레벨).
+export function mudflatBootsSpeedMultiplier(level = 0) {
+  return 1 + Math.max(0, Number(level) || 0) * .09;
+}
+export function mudflatBootsMudRelief(level = 0) {
+  return Math.min(.72, Math.max(0, Number(level) || 0) * .11);
+}
+
+// 호미질 레벨별 조개 등급 확률(0~1). Lv.6은 진주 1%를 먼저 떼고 나머지를 등급 가중치로 나눈다.
+export function mudflatClamGradeChances(level = 1) {
+  const safeLevel = Math.max(1, Math.min(6, Math.floor(Number(level) || 1)));
+  const pearl = safeLevel === 6 ? .01 : 0;
+  const weights = MUDFLAT_CLAM_WEIGHTS[safeLevel - 1];
+  const total = weights.reduce((sum, value) => sum + value, 0);
+  return [
+    ...MUDFLAT_CLAM_GRADES.map((grade, index) => ({ id: grade.id, name: grade.name, chance: (1 - pearl) * weights[index] / total })),
+    { id: MUDFLAT_PEARL.id, name: MUDFLAT_PEARL.name, chance: pearl },
+  ];
+}
+
 export function mudflatHarpoonStats(level = 0, netLevel = 1) {
   const safeLevel = Math.max(0, Math.floor(level));
   if (safeLevel === 0) return { range: 0, damage: 0, speed: 304, interval: Infinity };

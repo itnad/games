@@ -19,6 +19,10 @@ import { MUDFLAT_DEV_BUILD_MAX_STAGE, createMudflatDevBuild, mudflatDevBuildCamp
 
 type DevBuild = ReturnType<typeof createMudflatDevBuild>;
 import { createMudflatSeed } from "./mudflat-rng.js";
+import { MUDFLAT_STAT_TABLE_LEVELS, mudflatSkillStatTable } from "./mudflat-skill-stat-table.js";
+
+// 기술 스탯표는 엔진 수치 함수에서 바로 만든다(모듈을 불러올 때 한 번).
+const SKILL_STAT_TABLE = mudflatSkillStatTable();
 
 type DevPreset = {
   id: string;
@@ -778,6 +782,40 @@ export function MudflatDevTools() {
           <button type="button" className="secondary" onClick={() => startBuild(true)} disabled={buildErrors.length > 0 || build.mode !== "normal"} title={build.mode !== "normal" ? "AI 감독모드는 일반 모드에서만 관전할 수 있습니다." : "같은 세팅으로 AI 감독이 플레이하는 것을 관전합니다. 일반 저장을 건드리지 않습니다."}>감독모드로 관전</button>
           <button type="button" onClick={saveBuildOnly} disabled={buildErrors.length > 0}>정비 저장만</button>
           <button type="button" onClick={() => setBuild(createMudflatDevBuild(build.mode))}>초기화</button>
+        </div>
+      </section>
+
+      <section className="mudflat-dev-stats" aria-label="기술 스탯표">
+        <header>
+          <small>SKILL STATS</small>
+          <h2>기술 스탯표</h2>
+          <p>엔진의 기술 수치 함수를 Lv.1~6으로 불러 그린 표입니다. 수치를 바꾸면 이 표도 함께 바뀝니다. 단위는 행 이름에 적었고, “화면”은 화면 전체 범위입니다.</p>
+        </header>
+        <h3>주기·재사용 한눈에</h3>
+        <div className="mudflat-dev-stat-scroll">
+          <table className="mudflat-dev-stat-table">
+            <thead><tr><th scope="col">기술 · 초</th>{MUDFLAT_STAT_TABLE_LEVELS.map((level) => <th scope="col" key={level}>Lv.{level}</th>)}</tr></thead>
+            <tbody>
+              {SKILL_STAT_TABLE.filter((skill) => skill.cadence).map((skill) => (
+                <tr key={skill.id}><th scope="row"><i>{skill.icon}</i>{skill.name}<small>{skill.cadence?.label.replace(/\(초\)$/, "")}</small></th>{skill.cadence?.values.map((value, index) => <td key={index}>{value}</td>)}</tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <h3>기술별 상세</h3>
+        <div className="mudflat-dev-stat-skills">
+          {SKILL_STAT_TABLE.map((skill) => (
+            <details key={skill.id}>
+              <summary><i>{skill.icon}</i><b>{skill.name}</b><small>{skill.kind}</small>{skill.cadence && <em>{skill.cadence.label.replace(/\(초\)$/, "")} {skill.cadence.values[0] === skill.cadence.values[5] ? skill.cadence.values[0] : `${skill.cadence.values[0]}→${skill.cadence.values[5]}`}초</em>}</summary>
+              <div className="mudflat-dev-stat-scroll">
+                <table className="mudflat-dev-stat-table">
+                  <thead><tr><th scope="col">항목</th>{MUDFLAT_STAT_TABLE_LEVELS.map((level) => <th scope="col" key={level}>Lv.{level}</th>)}</tr></thead>
+                  <tbody>{skill.rows.map((row) => <tr key={row.label}><th scope="row">{row.label}</th>{row.values.map((value, index) => <td key={index}>{value}</td>)}</tr>)}</tbody>
+                </table>
+              </div>
+              {skill.note && <p>{skill.note}</p>}
+            </details>
+          ))}
         </div>
       </section>
 

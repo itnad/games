@@ -104,6 +104,10 @@ import {
   mudflatHeadlampDiscoveryRange,
   mudflatJoystickVector,
   mudflatNetStats,
+  mudflatNetThrowStats,
+  mudflatPickupRadius,
+  mudflatBootsSpeedMultiplier,
+  mudflatBootsMudRelief,
   mudflatMosquitoAppears,
   mudflatMosquitoRunEnabled,
   mudflatOpeningCreatureSpeedMultiplier,
@@ -3616,7 +3620,7 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
             rocks: runtime.rocks,
             fallingRocks: runtime.fallingRocks,
             clamHoles: runtime.clamHoles.filter((hole) => !runtime.hoeBots.some((unit) => unit.targetHoleId === hole.id)),
-            pickupRadius: 50 + (runtime.levels.basket ?? 0) * 24 + (runtime.equipment.cooler ?? 0) * 12,
+            pickupRadius: mudflatPickupRadius(runtime.levels.basket ?? 0, runtime.equipment.cooler ?? 0),
             rockerLevel: runtime.levels.rocker ?? 0,
             rockReach: mudflatTongStats(runtime.levels.tongs ?? 1).reach,
             // 일반 게는 지금 집게가 실제로 닿는 거리 구간에서 잡는다(집게가 없는 모드는 0: 예전 고정 거리).
@@ -3624,7 +3628,7 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
             tongRotationSpeed: mudflatTongStats(runtime.levels.tongs ?? 1).rotationSpeed,
             // 집게 끝이 지금 가리키는 방향(대왕 박하지 둘레를 집게 회전에 맞춰 돌 때 쓴다). 루미는 몸짓에 따라 달라 넘기지 않는다.
             tongAngle: characterId === "lumi" ? undefined : actionTime * mudflatTongStats(runtime.levels.tongs ?? 1).rotationSpeed,
-            playerSpeed: decisionState.playerSpeed > 0 ? decisionState.playerSpeed : runtime.player.speed * (1 + (runtime.levels.boots ?? 0) * .09),
+            playerSpeed: decisionState.playerSpeed > 0 ? decisionState.playerSpeed : runtime.player.speed * mudflatBootsSpeedMultiplier(runtime.levels.boots ?? 0),
             memory: decisionState.memory,
             activeRockId: runtime.rockFlipEffect?.rockId,
             lockedTargetKind: runtime.elapsed < decisionState.targetLockUntil ? decisionState.targetKind : null,
@@ -3723,7 +3727,7 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
       const incomingTideSlow = tideSurge > 0 && !inHill ? .8 : 1;
       const deepMud = deepMudStrengthAtPoint(runtime.player, runtime.stage);
       const mudBootLevel = Math.max(runtime.levels.boots ?? 0, runtime.equipment.waders ?? 0);
-      const mudRelief = Math.min(.72, Math.max(0, mudBootLevel) * .11);
+      const mudRelief = mudflatBootsMudRelief(mudBootLevel);
       runtime.deepMudLock = Math.max(0, runtime.deepMudLock - dt);
       if (deepMud.strength > 0) {
         runtime.deepMudGauge = Math.min(1, runtime.deepMudGauge + dt * deepMud.strength * Math.max(.16, DEEP_MUD_GAUGE_RISE - mudRelief * .26));
@@ -3743,7 +3747,7 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
       const rawTerrainSpeed = stageProfile.mudSlow * (inWaterChannel ? .68 : 1) * incomingTideSlow;
       const terrainSpeed = mudflatTerrainSpeedMultiplier(rawTerrainSpeed, runtime.equipment.waders ?? 0);
       const tide = mudflatTideStats(runtime.elapsed, runtime.player.maxHp);
-      const regularSpeed = runtime.player.speed * (1 + (runtime.levels.boots ?? 0) * .09) * terrainSpeed;
+      const regularSpeed = runtime.player.speed * mudflatBootsSpeedMultiplier(runtime.levels.boots ?? 0) * terrainSpeed;
       const speed = (tide.active ? runtime.player.speed * tide.speedMultiplier : regularSpeed) * deepMudSlow * stuckSlow;
       if (supervisorRef.current) supervisorDecisionRef.current.playerSpeed = speed;
       runtime.player.x += inputX * speed * dt; runtime.player.y += inputY * speed * dt;
@@ -4420,14 +4424,14 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
           const impactDistance = runtime.mode === "normal" ? Math.min(targetDistance, netStats.range) : targetDistance;
           runtime.netSlams.push({
             id: sequenceRef.current++, x: runtime.player.x + Math.cos(angle) * impactDistance, y: runtime.player.y + Math.sin(angle) * impactDistance, targetId: target.id,
-            damage: (6 + netLevel * 4) * toolPower,
+            damage: mudflatNetThrowStats(netLevel).damage * toolPower,
             radius: runtime.mode === "normal" ? netStats.radius : 30,
             headDepth: runtime.mode === "normal" ? netStats.headDepth : 20,
             range: runtime.mode === "normal" ? netStats.range : targetDistance,
             angle,
             area: runtime.mode === "normal", hit: false, life: .62, maxLife: .62,
           });
-          runtime.netClock = Math.max(.48, 1.5 - netLevel * .14);
+          runtime.netClock = mudflatNetThrowStats(netLevel).interval;
         }
         for (const netSlam of runtime.netSlams) {
           const trackedTarget = netTargets.find((item) => item.id === netSlam.targetId);
@@ -4775,7 +4779,7 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
         } else runtime.emptySeafoodDamageClock = 0;
       }
 
-      const pickupRadius = 50 + (runtime.levels.basket ?? 0) * 24 + (runtime.equipment.cooler ?? 0) * 12;
+      const pickupRadius = mudflatPickupRadius(runtime.levels.basket ?? 0, runtime.equipment.cooler ?? 0);
       runtime.xpCollectLife = Math.max(0, runtime.xpCollectLife - dt);
       // 소쿠리의 달인: 주기 흡입과 방어 충전. 캠프 안에서도 보석은 날아오므로 멈추지 않는다.
       const guardLevel = runtime.mode === "normal" ? (runtime.levels["guard-basket"] ?? 0) : 0;

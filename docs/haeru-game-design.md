@@ -65,7 +65,7 @@
 
 ### 일반 모드 채집기술 목록
 
-수치의 원본은 `MUDFLAT_GENERAL_UPGRADES`와 각 `mudflat*Stats` 함수입니다. 모든 기술은 Lv.6까지 올립니다.
+수치의 원본은 `MUDFLAT_GENERAL_UPGRADES`와 각 `mudflat*Stats` 함수입니다. 모든 기술은 Lv.6까지 올립니다. 레벨별 수치와 주기·재사용 시간은 `/haeru-dev`의 `기술 스탯표`에서 이 함수들로 바로 그려 확인합니다.
 
 | 기술 | 종류 | 해금 조건 | 역할 |
 | --- | --- | --- | --- |
