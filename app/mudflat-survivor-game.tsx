@@ -5801,7 +5801,7 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
             })}{lockedUpgrades.map((skill) => {
               const progress = mudflatSkillUnlockProgress(skill, campaign.levels, campaign);
               const label = GENERAL_SKILL_LABELS[skill.id] ?? skill.name;
-              return <span key={skill.id} className="is-empty is-locked is-tagged" aria-label={`${label} 잠김 · ${progress.label}`}><i>{skill.icon}</i><b>{label}</b><small className="ms-skill-kind">잠김</small><em>{progress.label}</em></span>;
+              return <span key={skill.id} className="is-empty is-locked is-tagged" aria-label={`${label} 잠김 · ${progress.label}`}><i>{skill.icon}</i><b>{label}</b><small className="ms-skill-kind">잠김</small><em>{progress.label.replace(/ \/ /g, "\u00a0/\u00a0")}</em></span>;
             })}</div>
           </div>
         </article>

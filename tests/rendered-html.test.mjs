@@ -2659,6 +2659,11 @@ test("uses an invisible relative-drag joystick for Mudflat Survivor", async () =
   assert.deepEqual(registerDevEntryTap([1000, 1300, 1600], 5000), { taps: [5000], triggered: false }, "한참 뒤 터치는 처음부터 다시 센다");
   assert.deepEqual(registerDevEntryTap(undefined, 10), { taps: [10], triggered: false });
   assert.match(styles, /\.ms-hero-crab\{position:absolute/);
+  // 정비 화면 잠긴 기술 카드: 진행 문구(예: "Lv.3 이상 선택 기술 2 / 4 · 돌발 물살에 피격 ×")가 길어도 카드 밖으로 넘치지 않게
+  // 이름 아래 한 줄을 통째로 쓰고 줄바꿈한다. 숫자 "N / M"은 줄이 갈라지지 않게 붙여 쓴다.
+  assert.match(styles, /\.ms-camp-skill-levels span\.is-locked\{grid-template-columns:24px minmax\(0,1fr\);row-gap:5px\}/);
+  assert.match(styles, /\.ms-camp-skill-levels span\.is-locked em\{grid-column:1\/-1;min-width:0;[^}]*white-space:normal;word-break:keep-all;overflow-wrap:anywhere\}/);
+  assert.match(source, /<em>\{progress\.label\.replace\(\/ \\\/ \/g, "\\u00a0\/\\u00a0"\)\}<\/em>/);
   // 4연속 터치가 닿도록 게 그림은 포인터 이벤트를 받되, 커서·탭 하이라이트·선택·더블탭 확대로 숨은 진입을 드러내지 않는다.
   assert.match(styles, /\.ms-hero-crab\{[^}]*pointer-events:auto;cursor:default;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none;touch-action:manipulation\}/);
   assert.doesNotMatch(styles, /\.ms-hero-crab\{[^}]*pointer-events:none/);
