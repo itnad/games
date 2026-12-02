@@ -3194,7 +3194,9 @@ test("stardraft queens keep to spell range and spawn broodlings on tanks and tem
   // 해병·메딕뿐인) 퀸도 해병 사거리 안으로 들어가지 않는다. 예전에는 4칸까지 들어가 2기 중 1~2기가 죽었다.
   for (const spells of [["ensnare"], ["broodling"]]) {
     const battle = stwCreateScenario({ seed: 1, time: 900, placement: "clash", races: { player: "zerg", enemy: "terran" }, sides: {
-      player: { units: { hydra: 20, queen: 2 }, research: [...spells, "spines"] },
+      // 히드라 22기(예전 20기): 20기는 이기고 지는 경계라, 메딕이 맞으면 치료하며 물러나게 된 뒤(2026-11) 살아남은 메딕을 쫓던 히드라 뒤로
+      // 해병 2기가 빠져나가 뒤에 선 퀸을 잡았다. 이 테스트는 퀸의 거리 지키기를 보므로 확실히 이기는 싸움으로 둔다(퀸의 최단 거리는 전후 같다).
+      player: { units: { hydra: 22, queen: 2 }, research: [...spells, "spines"] },
       enemy: { units: { marine: 20, medic: 5 }, research: ["stim", "u238"] },
     } });
     const queens = battle.units.filter((unit) => unit.type === "queen");
@@ -4767,6 +4769,58 @@ test("stardraft map taps have one meaning: go there fighting and stay; only the 
   assert.ok(Math.abs(defend(30)) < 2, "사람: 적 앞마당에 세운 병력도 제자리");
   assert.ok(defend(64, true) > 3, "AI: 앞마당에 세운 병력은 본진으로 막으러 간다");
   assert.ok(Math.abs(defend(30, true)) < 2, "AI: 적 앞마당에 세운 병력은 제자리");
+});
+
+test("스타드래프트 메딕: 맞으면 치료를 이어 가며 물러나고, 맞지 않으면 서서 치료하며, 자기보다 빠른 적에게서는 물러나지 않는다", () => {
+  const setup = (foeRace, foeType, count) => {
+    const state = createStardraftGame({ seed: 5, aiSides: [], races: { player: "terran", enemy: foeRace } });
+    for (const building of state.buildings) building.hp = building.maxHp = 1e6;
+    const medics = Array.from({ length: 6 }, (_, index) => stwSpawnUnitAt(state, "player", "medic", 16 + index * 1.4, 60, "rally"));
+    for (let index = 0; index < count; index += 1) stwSpawnUnitAt(state, "enemy", foeType, 15 + index * 1.2, 52, "attack");
+    return { state, medics };
+  };
+  // 해병(메딕과 같은 속도)에게 맞는 메딕 무리: 서로 치료하면서도 본진 쪽으로 물러난다(예전에는 맞는 순간 6기가 제자리에 서서 서로 치료하다 전멸).
+  {
+    const { state, medics } = setup("terran", "marine", 6);
+    let healingWhileMoving = 0;
+    for (let tick = 0; tick < 200; tick += 1) {
+      const before = medics.map((unit) => ({ x: unit.x, y: unit.y }));
+      stepStardraft(state);
+      medics.forEach((unit, index) => {
+        if (unit.hp > 0 && unit.healTargetId != null && state.time - (unit.hitAt ?? -9) < 1 && Math.hypot(unit.x - before[index].x, unit.y - before[index].y) > 0.05) healingWhileMoving += 1;
+      });
+    }
+    assert.ok(healingWhileMoving > 20, `맞은 메딕은 치료하며 움직인다: ${healingWhileMoving}`);
+    const alive = medics.filter((unit) => unit.hp > 0);
+    assert.ok(alive.length > 0 && alive.reduce((sum, unit) => sum + unit.y, 0) / alive.length > 82, "본진 쪽으로 물러난다");
+  }
+  // 맞지 않은 메딕은 서서 치료한다(적이 앞줄을 칠 때 메딕이 빠지면 앞줄이 치료를 덜 받는다).
+  {
+    const state = createStardraftGame({ seed: 5, aiSides: [], races: { player: "terran", enemy: "terran" } });
+    // 집결지(세로 77) 곁에 둔다: 집결지보다 적진 쪽으로 멀리 나간 대기 병력은 후퇴 중으로 보고 치료하지 않는다.
+    const medic = stwSpawnUnitAt(state, "player", "medic", 20, 80, "rally");
+    const marine = stwSpawnUnitAt(state, "player", "marine", 20, 77, "rally");
+    marine.hp = 10;
+    marine.stunUntil = 999;
+    stwSpawnUnitAt(state, "enemy", "marine", 20, 72, "rally").stunUntil = 999;
+    const start = { x: medic.x, y: medic.y };
+    run(state, 1);
+    assert.ok(marine.hp > 10, "치료한다");
+    assert.ok(Math.hypot(medic.x - start.x, medic.y - start.y) < 0.3, "맞지 않았으면 제자리에서 치료한다");
+  }
+  // 저글링(메딕보다 빠름)에게 맞는 메딕은 물러나지 않고 서서 치료한다(물러나도 따라붙어 치료만 끊긴다).
+  {
+    const { state, medics } = setup("zerg", "zergling", 8);
+    let healingWhileMoving = 0;
+    for (let tick = 0; tick < 200; tick += 1) {
+      const before = medics.map((unit) => ({ x: unit.x, y: unit.y }));
+      stepStardraft(state);
+      medics.forEach((unit, index) => {
+        if (unit.hp > 0 && unit.healTargetId != null && Math.hypot(unit.x - before[index].x, unit.y - before[index].y) > 0.05) healingWhileMoving += 1;
+      });
+    }
+    assert.ok(healingWhileMoving < 5, `빠른 적에게서는 물러나지 않는다: ${healingWhileMoving}`);
+  }
 });
 
 test("stardraft medics stop healing and fall back when the army retreats", () => {
