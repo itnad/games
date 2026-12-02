@@ -2663,6 +2663,15 @@ test("uses an invisible relative-drag joystick for Mudflat Survivor", async () =
   // 이름 아래 한 줄을 통째로 쓰고 줄바꿈한다. 숫자 "N / M"은 줄이 갈라지지 않게 붙여 쓴다.
   assert.match(styles, /\.ms-camp-skill-levels span\.is-locked\{grid-template-columns:24px minmax\(0,1fr\);row-gap:5px\}/);
   assert.match(styles, /\.ms-camp-skill-levels span\.is-locked em\{grid-column:1\/-1;min-width:0;[^}]*white-space:normal;word-break:keep-all;overflow-wrap:anywhere\}/);
+  // 기술 카드는 문구 길이(기본·활성·잠김 꼬리표, 잠김 진행 문구 두 줄)와 상관없이 모두 같은 높이다: 모든 줄을 가장 높은 줄에
+  // 맞추고(grid-auto-rows:1fr), 꼬리표 자리를 모든 카드에 비워 두어 아이콘과 이름이 같은 높이에 놓인다. 일시정지 화면도 같다.
+  assert.match(styles, /\.ms-camp-skill-levels>div\{display:grid;[^}]*grid-auto-rows:1fr;/);
+  assert.match(styles, /\.ms-camp-skill-levels :is\(span,button\)\{min-width:0;padding:27px 9px 8px;[^}]*align-content:start;/);
+  assert.match(styles, /\.ms-pause-skills>div\{display:grid;[^}]*grid-auto-rows:1fr;/);
+  assert.match(styles, /\.ms-pause-skills span\{min-width:0;padding:27px 8px 7px;[^}]*align-content:start;/);
+  // 감독 로그의 "이동 명령 중 정체"는 2초 창 대부분을 실제로 움직이라는 명령으로 보냈을 때만 남긴다(호미질을 마치고 막 출발한 순간은 제외).
+  assert.match(source, /displacement < 10 && supervisorMotionIdle < \.5/);
+  assert.match(source, /supervisorMotionClock \+= 2;\n\s*supervisorMotionIdle = 0;/);
   assert.match(source, /<em>\{progress\.label\.replace\(\/ \\\/ \/g, "\\u00a0\/\\u00a0"\)\}<\/em>/);
   // 4연속 터치가 닿도록 게 그림은 포인터 이벤트를 받되, 커서·탭 하이라이트·선택·더블탭 확대로 숨은 진입을 드러내지 않는다.
   assert.match(styles, /\.ms-hero-crab\{[^}]*pointer-events:auto;cursor:default;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none;touch-action:manipulation\}/);

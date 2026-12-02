@@ -2926,6 +2926,9 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
     let supervisorTelemetryClock = 0;
     let supervisorMotionClock = 2;
     let supervisorMotionPoint = { x: runtime.player.x, y: runtime.player.y };
+    // 이 2초 창에서 이동 명령 없이 서 있던 시간(호미질·바위 뒤집기). 서서 일하다 창 끝에 막 다음 목표로 출발했을 때를
+    // 정체로 잘못 기록하지 않는다.
+    let supervisorMotionIdle = 0;
     let mounted = true;
     const stageStats = mudflatStageStats(runtime.stage);
     const stageProfile = mudflatStageProfile(runtime.stage) as StageProfile;
@@ -4728,16 +4731,18 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
           supervisorTelemetryClock += 5;
         }
         supervisorMotionClock -= dt;
+        if (Math.hypot(supervisorDecisionRef.current.x, supervisorDecisionRef.current.y) <= .35) supervisorMotionIdle += dt;
         if (supervisorMotionClock <= 0) {
           const decisionState = supervisorDecisionRef.current;
           const displacement = Math.hypot(runtime.player.x - supervisorMotionPoint.x, runtime.player.y - supervisorMotionPoint.y);
-          if (Math.hypot(decisionState.x, decisionState.y) > .35 && displacement < 10
+          if (Math.hypot(decisionState.x, decisionState.y) > .35 && displacement < 10 && supervisorMotionIdle < .5
             && runtime.elapsed - decisionState.lastMovementWarningAt > 2) {
             decisionState.lastMovementWarningAt = runtime.elapsed;
             appendSupervisorEvent("movement-warning", `이동 명령 중 정체 · 2초 이동 ${Math.round(displacement)}px`, runtime);
           }
           supervisorMotionPoint = { x: runtime.player.x, y: runtime.player.y };
           supervisorMotionClock += 2;
+          supervisorMotionIdle = 0;
         }
       }
 
