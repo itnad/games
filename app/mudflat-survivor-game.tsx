@@ -184,6 +184,7 @@ import {
   MUDFLAT_SMASH_CHAIN_RATIO,
   MUDFLAT_ROCK_LIFT_SECONDS,
   MUDFLAT_ROCK_LIFT_FALL_SECONDS,
+  mudflatSkillUnlockChecklist,
   mudflatSkillUnlockProgress,
   MUDFLAT_GUARD_BASKET_UNLOCK_GEMS,
   mudflatActiveLevels,
@@ -2581,6 +2582,8 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
     keysRef.current.clear();
   }, []);
   const [campNotice, setCampNotice] = useState("잡아온 해산물을 판매하고 다음 출정을 준비하세요.");
+  // 정비 화면에서 뒤집어 해금 조건을 보고 있는 잠긴 기술 카드(한 번에 한 장).
+  const [flippedLockedSkill, setFlippedLockedSkill] = useState<string | null>(null);
 
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => {
@@ -5805,8 +5808,14 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
               return <span key={skill.id} className={`${level > 0 ? "is-learned" : "is-empty"}${isBasic ? " is-basic is-tagged" : ""}`} aria-label={`${label} ${isBasic ? "기본 기술 " : ""}레벨 ${level}`}><i>{skill.icon}</i><b>{label}</b>{isBasic && <small className="ms-skill-kind">기본</small>}<em>Lv.{level}</em></span>;
             })}{lockedUpgrades.map((skill) => {
               const progress = mudflatSkillUnlockProgress(skill, campaign.levels, campaign);
+              const checklist = mudflatSkillUnlockChecklist(skill, campaign.levels, campaign);
               const label = GENERAL_SKILL_LABELS[skill.id] ?? skill.name;
-              return <span key={skill.id} className="is-empty is-locked is-tagged" aria-label={`${label} 잠김 · ${progress.label}`}><i>{skill.icon}</i><b>{label}</b><small className="ms-skill-kind">잠김</small><em>{progress.label.replace(/ \/ /g, "\u00a0/\u00a0")}</em></span>;
+              const flipped = flippedLockedSkill === skill.id;
+              // 앞면: 짧은 진행 표시와 진행 막대. 누르면 카드가 뒤집혀 뒷면에 조건을 한 줄씩 보여 준다(다른 카드를 누르면 그 카드로 바뀐다).
+              return <button type="button" key={skill.id} className={`is-empty is-locked is-tagged${flipped ? " is-flipped" : ""}`} aria-expanded={flipped} aria-label={`${label} 잠김 · ${progress.label} · 누르면 해금 조건 ${flipped ? "접기" : "보기"}`} onClick={() => setFlippedLockedSkill((current) => current === skill.id ? null : skill.id)} style={{ "--ms-lock-progress": `${Math.round(checklist.ratio * 100)}%` } as CSSProperties}>
+                <i>{skill.icon}</i><b>{label}</b><small className="ms-skill-kind">잠김</small><small className="ms-lock-summary">{checklist.summary.replace(/ \/ /g, "\u00a0/\u00a0")}</small><em aria-hidden="true">?</em><span className="ms-lock-bar" aria-hidden="true" />
+                <span className="ms-lock-back" aria-hidden="true"><b>{label} 해금 조건</b>{checklist.conditions.map((condition) => <span key={condition.label} className={condition.done ? "is-done" : undefined}><i>{condition.done ? "✓" : "•"}</i>{condition.label.replace(/ \/ /g, "\u00a0/\u00a0")}</span>)}</span>
+              </button>;
             })}</div>
           </div>
         </article>

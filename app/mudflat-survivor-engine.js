@@ -455,6 +455,42 @@ export function mudflatSkillUnlockProgress(skill, levels = {}, stats = {}) {
   return { unlocked: mudflatSkillUnlocked(skill, unlocks), current: Math.min(unlocks.masteryCount, target), target, label: `숙련 Lv.5 기술 ${Math.min(unlocks.masteryCount, target)} / ${target}` };
 }
 
+// 정비 화면 잠긴 카드의 앞·뒷면. 앞면은 짧은 진행 표시(summary)와 진행 막대(ratio, 0~1)만, 뒷면은 조건마다 한 줄씩
+// 체크리스트(conditions)로 보여 준다. 줄은 폭 120px 카드에 한 줄로 들어가도록 짧게 쓴다.
+/**
+ * @param {Parameters<typeof mudflatSkillUnlockProgress>[0]} skill
+ * @param {Record<string, number>} levels
+ * @param {Parameters<typeof mudflatSkillUnlockProgress>[2]} [stats]
+ * @returns {{ unlocked: boolean, summary: string, ratio: number, conditions: { label: string, done: boolean }[] }}
+ */
+export function mudflatSkillUnlockChecklist(skill, levels = {}, stats = {}) {
+  const progress = mudflatSkillUnlockProgress(skill, levels, stats);
+  if (!skill?.advanced) return { unlocked: true, summary: "", ratio: 1, conditions: [] };
+  const unlocks = mudflatAdvancedSkillUnlocks(levels, stats);
+  const count = `${progress.current} / ${progress.target}`;
+  const fraction = progress.target > 0 ? Math.min(1, progress.current / progress.target) : 0;
+  const counted = { label: "", done: progress.current >= progress.target };
+  if (skill.id === "hoe-bot") counted.label = `직접 호미질 ${count}`;
+  else if (skill.id === "rock-lift") counted.label = `${skill.requiredStage ?? MUDFLAT_ROCK_LIFT_UNLOCK_STAGE}단계+ 돌 뒤집기 ${count}`;
+  else if (skill.id === "smash") counted.label = `Lv.${MUDFLAT_SMASH_UNLOCK_LEVEL}+ 기술 ${count}`;
+  else if (skill.requiredSelectableSkills) counted.label = `Lv.${skill.requiredSelectableLevel ?? 1}+ 선택 기술 ${count}`;
+  else if (skill.id === "guard-basket") counted.label = `경험치 보석 ${count}`;
+  else counted.label = `Lv.5 숙련 기술 ${count}`;
+  const conditions = [counted];
+  if (skill.requiredSelectableSkills && skill.requiredHitFamily) {
+    const hitFlags = { crab: unlocks.hitByCrab, shrimp: unlocks.hitByShrimp, rock: unlocks.hitByRock, tide: unlocks.hitByTide, mosquito: unlocks.hitByMosquito, pufferfish: unlocks.hitByPufferfish };
+    conditions.push({ label: MUDFLAT_HIT_LABELS[skill.requiredHitFamily] ?? "피격 경험", done: hitFlags[skill.requiredHitFamily] === true });
+  }
+  if (conditions.length === 1) return { unlocked: progress.unlocked, summary: count, ratio: fraction, conditions };
+  const met = conditions.filter((condition) => condition.done).length;
+  return {
+    unlocked: progress.unlocked,
+    summary: `조건 ${met} / ${conditions.length}`,
+    ratio: (fraction + conditions.slice(1).reduce((sum, condition) => sum + (condition.done ? 1 : 0), 0)) / conditions.length,
+    conditions,
+  };
+}
+
 // 소쿠리의 달인 수치. 난수 없이 레벨만으로 정해진다.
 export function mudflatGuardBasketStats(level = 0) {
   const safeLevel = mudflatSafeLevel(level);

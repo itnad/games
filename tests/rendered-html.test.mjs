@@ -190,6 +190,7 @@ import {
   MUDFLAT_ROCK_LIFT_UNLOCK_FLIPS,
   mudflatSkillUnlocked,
   mudflatSkillUnlockProgress,
+  mudflatSkillUnlockChecklist,
   MUDFLAT_GUARD_BASKET_UNLOCK_GEMS,
   mudflatNormalizeActiveSkills,
   mudflatActiveLevels,
@@ -1462,6 +1463,9 @@ test("uses an invisible relative-drag joystick for Mudflat Survivor", async () =
   assert.equal(mudflatSkillUnlocked(flameBurst, mudflatAdvancedSkillUnlocks(sixSelectable, { hitByCrab: true, hitByShrimp: true })), false);
   assert.deepEqual(mudflatSkillUnlockProgress(fireball, { harpoon: 1, net: 1 }, { hitByCrab: false }), { unlocked: false, current: 2, target: 6, label: "Lv.1 이상 선택 기술 2 / 6 · 게에게 피격 ×" });
   assert.deepEqual(mudflatSkillUnlockProgress(flameBurst, fiveLevel2, { hitByShrimp: true }), { unlocked: true, current: 5, target: 5, label: "Lv.2 이상 선택 기술 5 / 5 · 새우에게 피격 ○" });
+  // 정비 화면 잠긴 카드 앞면은 짧은 요약과 진행 막대(ratio), 뒤집은 뒷면은 조건을 한 줄씩(충족 여부 포함) 보여 준다.
+  assert.deepEqual(mudflatSkillUnlockChecklist(fireball, { harpoon: 1, net: 1, rocker: 1, boots: 1 }, { hitByCrab: true }), { unlocked: false, summary: "조건 1 / 2", ratio: (4 / 6 + 1) / 2, conditions: [{ label: "Lv.1+ 선택 기술 4 / 6", done: false }, { label: "게에게 피격", done: true }] });
+  assert.deepEqual(mudflatSkillUnlockChecklist(flameBurst, fiveLevel2, { hitByShrimp: true }), { unlocked: true, summary: "조건 2 / 2", ratio: 1, conditions: [{ label: "Lv.2+ 선택 기술 5 / 5", done: true }, { label: "새우에게 피격", done: true }] });
   assert.equal(mudflatHitFamily({ family: "crab", type: "small-crab" }), "crab");
   assert.equal(mudflatHitFamily({ family: "crab", type: "king-crab" }), "crab");
   assert.equal(mudflatHitFamily({ family: "seafood", type: "shrimp" }), "shrimp");
@@ -1713,6 +1717,9 @@ test("uses an invisible relative-drag joystick for Mudflat Survivor", async () =
   assert.equal(mudflatSkillUnlocked(rockLift, mudflatAdvancedSkillUnlocks({ rocker: 1 }, { lateRockFlips: 4 })), true);
   assert.deepEqual(mudflatSkillUnlockProgress(rockLift, { harpoon: 1, net: 2 }, { lateRockFlips: 1 }), { unlocked: false, current: 1, target: 3, label: "5단계 이후 돌 뒤집기 1 / 3" });
   assert.deepEqual(mudflatSkillUnlockProgress(rockLift, {}, { lateRockFlips: 9 }), { unlocked: true, current: 3, target: 3, label: "5단계 이후 돌 뒤집기 3 / 3" });
+  assert.deepEqual(mudflatSkillUnlockChecklist(rockLift, {}, { lateRockFlips: 1 }), { unlocked: false, summary: "1 / 3", ratio: 1 / 3, conditions: [{ label: "5단계+ 돌 뒤집기 1 / 3", done: false }] });
+  assert.deepEqual(mudflatSkillUnlockChecklist(smash, { tongs: 3, digging: 4 }, {}), { unlocked: false, summary: "2 / 4", ratio: .5, conditions: [{ label: "Lv.3+ 기술 2 / 4", done: false }] });
+  assert.deepEqual(mudflatSkillUnlockChecklist({ id: "tongs" }, {}, {}), { unlocked: true, summary: "", ratio: 1, conditions: [] }, "일반 기술은 조건이 없다");
   const fiveSkillsMaxed = { tongs: 6, digging: 6, harpoon: 6, net: 6, rocker: 6, boots: 6, basket: 6, snack: 6, electric: 6, "cast-net": 6, "guard-basket": 6, "hoe-bot": 6, smash: 6, fireball: 6, "flame-burst": 6, "frost-trail": 6, "frost-wave": 6, "chain-lightning": 6, thunderbolt: 6 };
   assert.deepEqual(mudflatUpgradeChoices(4, fiveSkillsMaxed, "normal", Math.random, { lateRockFlips: 3 }).map((choice) => choice.id), ["rock-lift"]);
   assert.deepEqual(mudflatUpgradeChoices(4, fiveSkillsMaxed, "normal", Math.random, { lateRockFlips: 2 }), []);
@@ -2424,7 +2431,7 @@ test("uses an invisible relative-drag joystick for Mudflat Survivor", async () =
   assert.match(source, /mudflatSkillUnlockProgress\(skill, campaign\.levels, campaign\)/);
   assert.match(source, /mudflatUpgradeChoices\(runtime\.level, runtime\.skillInventory, runtime\.mode, Math\.random, runtime\)/);
   assert.equal((source.match(/mudflatUpgradeChoices\(runtime\.level, runtime\.skillInventory, runtime\.mode, Math\.random, runtime\)/g) ?? []).length, 2, "레벨업과 새로고침 둘 다 런타임의 모든 해금 집계를 넘긴다");
-  assert.match(styles, /\.ms-camp-skill-levels span\.is-locked\{/);
+  assert.match(styles, /\.ms-camp-skill-levels button\.is-locked\{/);
   // 뻘권: 48px 안 가장 가까운 해산물 쪽으로 통로 타격, 생물마다 플레이어에서 멀어지는 방향으로 넉백, 몸은 제자리(걸음·몸통 변환 없음),
   // 넉백 중 자기 이동·접촉 생략, 바위 충돌 추가 피해, Lv.5+ 연쇄 50%, 대왕 박하지 넉백 절반, 그물에 잡힌 생물 제외. 진동·흔들림 없음.
   assert.match(source, /if \(gap <= smash\.triggerRange && gap < nearestDistance\) \{ nearest = creature; nearestDistance = gap; \}/);
@@ -2659,10 +2666,20 @@ test("uses an invisible relative-drag joystick for Mudflat Survivor", async () =
   assert.deepEqual(registerDevEntryTap([1000, 1300, 1600], 5000), { taps: [5000], triggered: false }, "한참 뒤 터치는 처음부터 다시 센다");
   assert.deepEqual(registerDevEntryTap(undefined, 10), { taps: [10], triggered: false });
   assert.match(styles, /\.ms-hero-crab\{position:absolute/);
-  // 정비 화면 잠긴 기술 카드: 진행 문구(예: "Lv.3 이상 선택 기술 2 / 4 · 돌발 물살에 피격 ×")가 길어도 카드 밖으로 넘치지 않게
-  // 이름 아래 한 줄을 통째로 쓰고 줄바꿈한다. 숫자 "N / M"은 줄이 갈라지지 않게 붙여 쓴다.
-  assert.match(styles, /\.ms-camp-skill-levels span\.is-locked\{grid-template-columns:24px minmax\(0,1fr\);row-gap:5px\}/);
-  assert.match(styles, /\.ms-camp-skill-levels span\.is-locked em\{grid-column:1\/-1;min-width:0;[^}]*white-space:normal;word-break:keep-all;overflow-wrap:anywhere\}/);
+  // 정비 화면 잠긴 기술 카드는 다른 카드와 같은 높이를 지킨다. 앞면에는 짧은 요약(N / M, 조건 N / 2)과 진행 막대만 두고,
+  // 누르면 카드가 그 자리에서 뒤집혀(한 번에 한 장, 다시 누르면 접힘) 뒷면에 조건을 한 줄씩 ✓/• 표시와 함께 채운다.
+  assert.match(source, /const checklist = mudflatSkillUnlockChecklist\(skill, campaign\.levels, campaign\);/);
+  assert.match(source, /aria-expanded=\{flipped\}/);
+  assert.match(source, /onClick=\{\(\) => setFlippedLockedSkill\(\(current\) => current === skill\.id \? null : skill\.id\)\}/);
+  assert.match(source, /"--ms-lock-progress": `\$\{Math\.round\(checklist\.ratio \* 100\)\}%`/);
+  assert.match(source, /<small className="ms-lock-summary">\{checklist\.summary\.replace\(/);
+  assert.match(source, /<span className="ms-lock-back" aria-hidden="true"><b>\{label\} 해금 조건<\/b>\{checklist\.conditions\.map\(/);
+  assert.match(styles, /\.ms-camp-skill-levels button\.is-locked\{[^}]*transform-style:preserve-3d;transition:transform \.42s ease/);
+  assert.match(styles, /\.ms-camp-skill-levels button\.is-locked\.is-flipped\{transform:perspective\(600px\) rotateY\(180deg\)\}/);
+  assert.match(styles, /\.ms-camp-skill-levels button\.is-locked>\*\{backface-visibility:hidden\}/);
+  assert.match(styles, /\.ms-camp-skill-levels \.ms-lock-back\{position:absolute;inset:-1px;[^}]*transform:rotateY\(180deg\);backface-visibility:hidden\}/);
+  assert.match(styles, /\.ms-camp-skill-levels \.ms-lock-bar\{[^}]*background:linear-gradient\(90deg,#2f897e var\(--ms-lock-progress,0%\),#e7d8c4 0\)\}/);
+  assert.doesNotMatch(styles, /button\.is-locked\{[^}]*opacity/, "반투명은 3D 뒤집기를 평면으로 눌러 뒷면이 비친다");
   // 기술 카드는 문구 길이(기본·활성·잠김 꼬리표, 잠김 진행 문구 두 줄)와 상관없이 모두 같은 높이다: 모든 줄을 가장 높은 줄에
   // 맞추고(grid-auto-rows:1fr), 꼬리표 자리를 모든 카드에 비워 두어 아이콘과 이름이 같은 높이에 놓인다. 일시정지 화면도 같다.
   assert.match(styles, /\.ms-camp-skill-levels>div\{display:grid;[^}]*grid-auto-rows:1fr;/);
@@ -2672,7 +2689,7 @@ test("uses an invisible relative-drag joystick for Mudflat Survivor", async () =
   // 감독 로그의 "이동 명령 중 정체"는 2초 창 대부분을 실제로 움직이라는 명령으로 보냈을 때만 남긴다(호미질을 마치고 막 출발한 순간은 제외).
   assert.match(source, /displacement < 10 && supervisorMotionIdle < \.5/);
   assert.match(source, /supervisorMotionClock \+= 2;\n\s*supervisorMotionIdle = 0;/);
-  assert.match(source, /<em>\{progress\.label\.replace\(\/ \\\/ \/g, "\\u00a0\/\\u00a0"\)\}<\/em>/);
+  assert.match(source, /\{condition\.label\.replace\(\/ \\\/ \/g, "\\u00a0\/\\u00a0"\)\}/);
   // 4연속 터치가 닿도록 게 그림은 포인터 이벤트를 받되, 커서·탭 하이라이트·선택·더블탭 확대로 숨은 진입을 드러내지 않는다.
   assert.match(styles, /\.ms-hero-crab\{[^}]*pointer-events:auto;cursor:default;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none;touch-action:manipulation\}/);
   assert.doesNotMatch(styles, /\.ms-hero-crab\{[^}]*pointer-events:none/);
