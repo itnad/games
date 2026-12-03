@@ -4985,6 +4985,15 @@ test("offers one shared daily Mudflat ranking without overwriting ordinary exped
   assert.match(dailyPanel, /<details className="ms-daily-ranking ms-daily-yesterday">/);
   assert.match(dailyPanel, /mudflatDailyRankLabel\(payload\.participant\.rank, payload\.finishers\)/);
   assert.match(dailyPanel, /mudflatDailyRankLabel\(result\.rank, result\.finishers\)/);
+  // 결과 공유 이미지: 결과가 정해지면 카드를 미리 그려 두고, 파일 공유를 지원하면 이미지를, 아니면 문구를 공유한다.
+  const shareCard = await readFile(new URL("../app/mudflat-daily-share-card.ts", import.meta.url), "utf8");
+  assert.match(shareCard, /export const MUDFLAT_SHARE_CARD_WIDTH = 1080;/);
+  assert.match(shareCard, /export const MUDFLAT_SHARE_CARD_HEIGHT = 1350;/);
+  assert.match(shareCard, /canvas\.toBlob\(resolve, "image\/png"\)/);
+  assert.match(dailyPanel, /const cardReady = result\.submission !== "submitting";/);
+  assert.match(dailyPanel, /renderMudflatDailyShareCard\(card, result\.bossCaught \? "\/mudflat-creatures\/king-crab\.svg" : "\/mudflat-creatures\/small-crab\.svg"\)/);
+  assert.match(dailyPanel, /if \(shareFile && navigator\.canShare\?\.\(\{ files: \[shareFile\] \}\)\) await navigator\.share\(/);
+  assert.match(dailyPanel, /<button type="button" onClick=\{saveImage\} disabled=\{!shareFile\}>/);
   assert.match(styles, /\.ms-daily-card/);
   assert.match(styles, /folded event banner/);
   assert.match(styles, /Mobile setup hierarchy/);

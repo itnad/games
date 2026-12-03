@@ -4,6 +4,7 @@ import {
   mudflatDailyChallengeForDate,
   mudflatDailyDefaultName,
   mudflatDailyRecordIsBetter,
+  mudflatDailyShareCard,
   mudflatKstDate,
   mudflatPreviousKstDate,
   normalizeMudflatDailyName,
@@ -51,4 +52,31 @@ test("yesterday's mudflat is the previous KST date, across month and year bounda
   assert.equal(mudflatPreviousKstDate("2027-01-01"), "2026-12-31");
   assert.equal(mudflatPreviousKstDate(mudflatKstDate(Date.parse("2026-11-08T15:30:00Z"))), "2026-11-08", "KST 자정이 지나면 전날은 UTC 날짜와 같다");
   assert.deepEqual(mudflatDailyChallengeForDate(mudflatPreviousKstDate("2026-11-10")), mudflatDailyChallengeForDate("2026-11-09"));
+});
+
+test("the daily share card shows a rank only for a saved, improved, completed record", () => {
+  const base = { date: "2026-12-03", stage: 4, seed: 1, completed: true, score: 48250, caught: 161, elapsed: 312, remainingHp: 37, bossCaught: true, submission: "saved", rank: 12, finishers: 87, recordImproved: true };
+  const card = mudflatDailyShareCard(base, { stageName: "어두운 갯벌", host: "games.example.com" });
+  assert.equal(card.dateLine, "2026.12.03 · 4단계 어두운 갯벌");
+  assert.equal(card.title, "오늘의 갯벌 귀환 성공");
+  assert.equal(card.scoreText, "48,250");
+  assert.equal(card.scoreUnit, "점");
+  assert.equal(card.rankText, "12위 / 귀환 87명");
+  assert.equal(card.badge, "대왕 박하지 포획");
+  assert.deepEqual(card.stats, [{ label: "채집", value: "161마리" }, { label: "원정 시간", value: "5:12" }, { label: "남은 체력", value: "37" }]);
+  assert.equal(card.link, "games.example.com/haeru");
+  assert.equal(card.fileName, "haerujilot-daily-2026-12-03.png");
+  // 이번 판이 오늘 최고 기록이 아니면, 등록 중·실패면 그 순위는 이번 판의 순위가 아니므로 싣지 않는다.
+  assert.equal(mudflatDailyShareCard({ ...base, recordImproved: false }).rankText, null);
+  assert.equal(mudflatDailyShareCard({ ...base, submission: "submitting" }).rankText, null);
+  assert.equal(mudflatDailyShareCard({ ...base, submission: "failed" }).rankText, null);
+  assert.equal(mudflatDailyShareCard({ ...base, finishers: undefined }).rankText, "12위");
+  const failed = mudflatDailyShareCard({ ...base, completed: false, score: 0, caught: 23, elapsed: 198, remainingHp: 0, bossCaught: false, rank: null });
+  assert.equal(failed.title, "오늘의 갯벌 도전 종료");
+  assert.equal(failed.scoreText, "귀환 실패");
+  assert.equal(failed.scoreUnit, "");
+  assert.equal(failed.rankText, null);
+  assert.equal(failed.badge, null);
+  assert.equal(failed.stats[1].value, "3:18");
+  assert.equal(mudflatDailyShareCard(base).dateLine, "2026.12.03 · 4단계");
 });

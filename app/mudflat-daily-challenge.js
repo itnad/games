@@ -53,3 +53,37 @@ export function mudflatDailyRecordIsBetter(current, candidate) {
   if (candidate.caught !== current.caught) return candidate.caught > current.caught;
   return candidate.elapsed < current.elapsed;
 }
+
+function formatDailyElapsed(seconds) {
+  const safe = Math.max(0, Math.floor(Number(seconds) || 0));
+  return `${Math.floor(safe / 60)}:${String(safe % 60).padStart(2, "0")}`;
+}
+
+/**
+ * 결과 공유 이미지 카드에 들어갈 문구. 그림은 mudflat-daily-share-card.ts가 그리고, 여기서는 글자만 정한다.
+ * 순위는 이번 원정이 오늘 최고 기록으로 저장됐을 때만 싣는다(이번 점수와 다른 기록의 순위를 섞지 않음).
+ * @param {{ date: string, stage: number, completed: boolean, score: number, caught: number, elapsed: number, remainingHp: number, bossCaught: boolean, submission?: string, recordImproved?: boolean, rank?: number | null, finishers?: number }} result
+ * @param {{ stageName?: string, host?: string }} [options]
+ */
+export function mudflatDailyShareCard(result, options = {}) {
+  const showRank = result.completed && result.submission === "saved" && result.recordImproved === true && Number(result.rank) > 0;
+  const finishers = Number(result.finishers) || 0;
+  const rankText = showRank ? (finishers >= Number(result.rank) ? `${result.rank}위 / 귀환 ${finishers}명` : `${result.rank}위`) : null;
+  return {
+    eyebrow: "HAERUJILOT · DAILY MUDFLAT",
+    dateLine: `${String(result.date).replaceAll("-", ".")} · ${result.stage}단계${options.stageName ? ` ${options.stageName}` : ""}`,
+    title: result.completed ? "오늘의 갯벌 귀환 성공" : "오늘의 갯벌 도전 종료",
+    scoreText: result.completed ? Number(result.score || 0).toLocaleString("ko-KR") : "귀환 실패",
+    scoreUnit: result.completed ? "점" : "",
+    rankText,
+    badge: result.bossCaught ? "대왕 박하지 포획" : null,
+    stats: [
+      { label: "채집", value: `${Math.max(0, Math.floor(Number(result.caught) || 0))}마리` },
+      { label: "원정 시간", value: formatDailyElapsed(result.elapsed) },
+      { label: "남은 체력", value: String(Math.max(0, Math.floor(Number(result.remainingHp) || 0))) },
+    ],
+    footer: "같은 갯벌에 도전해 보세요",
+    link: `${options.host || "paperoid"}/haeru`,
+    fileName: `haerujilot-daily-${result.date}.png`,
+  };
+}

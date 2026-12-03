@@ -5,8 +5,11 @@ import {
   MUDFLAT_DAILY_NAME_KEY,
   MUDFLAT_DAILY_PARTICIPANT_KEY,
   mudflatDailyDefaultName,
+  mudflatDailyShareCard,
   normalizeMudflatDailyName,
 } from "./mudflat-daily-challenge.js";
+import { renderMudflatDailyShareCard } from "./mudflat-daily-share-card";
+import { mudflatStageProfile } from "./mudflat-survivor-engine.js";
 
 type DailyChallenge = { date: string; stage: number; seed: number };
 type DailyLeaderboardEntry = {
@@ -168,11 +171,35 @@ export function MudflatDailyChallengePanel({ onStart, hasActiveRun }: { onStart:
 
 export function MudflatDailyResultPanel({ result, onBack, onRetrySubmit }: { result: MudflatDailyResult; onBack: () => void; onRetrySubmit: () => void }) {
   const [shareStatus, setShareStatus] = useState("");
+  // 공유 이미지는 결과가 정해지면 미리 그려 둔다. iOS는 누른 직후에 share를 불러야 해서, 누른 뒤에 그리면 거절될 수 있다.
+  const [shareFile, setShareFile] = useState<File | null>(null);
+  const cardReady = result.submission !== "submitting";
+  useEffect(() => {
+    if (!cardReady) return;
+    let cancelled = false;
+    const card = mudflatDailyShareCard(result, { stageName: mudflatStageProfile(result.stage).name, host: window.location.host });
+    renderMudflatDailyShareCard(card, result.bossCaught ? "/mudflat-creatures/king-crab.svg" : "/mudflat-creatures/small-crab.svg")
+      .then((file) => { if (!cancelled) setShareFile(file); })
+      .catch(() => { if (!cancelled) setShareFile(null); });
+    return () => { cancelled = true; };
+  }, [cardReady, result]);
+  const saveImage = () => {
+    if (!shareFile) return;
+    const url = URL.createObjectURL(shareFile);
+    const link = document.createElement("a");
+    link.href = url; link.download = shareFile.name;
+    document.body.append(link); link.click(); link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setShareStatus("결과 이미지를 저장했습니다.");
+  };
   const shareText = `해루질럿 오늘의 갯벌 ${result.stage}단계\n${result.completed ? `${result.score.toLocaleString()}점 · 채집 ${result.caught}마리${result.recordImproved && result.rank ? ` · ${result.rank}위` : ""}` : `채집 ${result.caught}마리 · 귀환 실패`}\n같은 갯벌에 도전해보세요!`;
   const share = async () => {
     try {
-      if (navigator.share) await navigator.share({ title: "해루질럿 오늘의 갯벌", text: shareText, url: `${window.location.origin}/haeru` });
-      else { await navigator.clipboard.writeText(`${shareText}\n${window.location.origin}/haeru`); setShareStatus("공유 문구를 복사했습니다."); }
+      const link = `${window.location.origin}/haeru`;
+      // 이미지 공유를 지원하면 카드 이미지와 문구를 함께, 아니면 문구만, 공유 창이 없으면 문구를 복사한다.
+      if (shareFile && navigator.canShare?.({ files: [shareFile] })) await navigator.share({ title: "해루질럿 오늘의 갯벌", text: `${shareText}\n${link}`, files: [shareFile] });
+      else if (navigator.share) await navigator.share({ title: "해루질럿 오늘의 갯벌", text: shareText, url: link });
+      else { await navigator.clipboard.writeText(`${shareText}\n${link}`); setShareStatus(shareFile ? "공유 문구를 복사했습니다. 결과 이미지는 ‘이미지 저장’으로 받을 수 있습니다." : "공유 문구를 복사했습니다."); }
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") return;
       setShareStatus("공유하지 못했습니다. 잠시 후 다시 시도해 주세요.");
@@ -196,7 +223,7 @@ export function MudflatDailyResultPanel({ result, onBack, onRetrySubmit }: { res
         {result.submission === "saved" && (result.recordImproved ? "오늘의 최고 기록이 통합 순위에 반영되었습니다." : result.completed ? "기존 최고 기록이 통합 순위에 유지됩니다." : "언제든 다시 도전해 귀환 기록을 남길 수 있습니다.")}
         {result.submission === "failed" && <><span>{result.message || "기록을 등록하지 못했습니다."}</span><button type="button" onClick={onRetrySubmit}>다시 등록</button></>}
       </div>
-      <div className="ms-daily-result-actions"><button type="button" onClick={share}>결과 공유</button><button type="button" onClick={onBack}>해루질럿 메인</button></div>
+      <div className="ms-daily-result-actions"><button type="button" onClick={share}>결과 공유</button><button type="button" onClick={saveImage} disabled={!shareFile}>{shareFile ? "이미지 저장" : cardReady ? "이미지 준비 중" : "기록 등록 후 저장"}</button><button type="button" onClick={onBack}>해루질럿 메인</button></div>
       {shareStatus && <p className="ms-daily-share-status" role="status">{shareStatus}</p>}
     </section>
   </main>;
