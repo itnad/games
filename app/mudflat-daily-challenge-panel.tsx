@@ -72,9 +72,9 @@ function getDailyIdentity() {
   return { participantId, displayName };
 }
 
-// "12위 / 귀환 87명". 귀환 인원을 모를 때는 순위만.
+// "12위 / 87명". 순위는 귀환한 기록끼리 매기므로 M은 귀환 인원이다. 인원을 모를 때는 순위만.
 export function mudflatDailyRankLabel(rank: number, finishers?: number) {
-  return finishers && finishers >= rank ? `${rank}위 / 귀환 ${finishers}명` : `${rank}위`;
+  return finishers && finishers >= rank ? `${rank}위 / ${finishers}명` : `${rank}위`;
 }
 
 function formatElapsed(seconds: number) {
@@ -168,7 +168,7 @@ export function MudflatDailyChallengePanel({ onStart, hasActiveRun }: { onStart:
       {payload?.previous && (payload.previous.finishers > 0 || payload.previous.participant) && <details className="ms-daily-ranking ms-daily-yesterday">
         <summary><span><small>YESTERDAY · STAGE {payload.previous.challenge.stage}</small><b>어제의 갯벌 결과</b></span><em>귀환 {payload.previous.finishers}명</em><i>⌄</i></summary>
         <p className="ms-daily-yesterday-own">{payload.previous.participant?.completed && payload.previous.participant.rank
-          ? `내 기록 ${payload.previous.participant.rank}위 · ${payload.previous.participant.score.toLocaleString()}점`
+          ? `내 기록 ${mudflatDailyRankLabel(payload.previous.participant.rank, payload.previous.finishers)} · ${payload.previous.participant.score.toLocaleString()}점`
           : payload.previous.participant ? "어제는 귀환 기록 없이 마쳤습니다." : "어제는 참가하지 않았습니다."}</p>
         {payload.previous.leaderboard.length > 0 && <ol>{payload.previous.leaderboard.map((entry) => <li key={entry.id} className={`rank-${entry.rank}`}>
           <em>{entry.rank}</em><span><b>{entry.displayName}</b><small>채집 {entry.caught} · {formatElapsed(entry.elapsed)}</small></span><strong>{entry.score.toLocaleString()}</strong>

@@ -68,7 +68,7 @@ function formatDailyElapsed(seconds) {
 export function mudflatDailyShareCard(result, options = {}) {
   const showRank = result.completed && result.submission === "saved" && result.recordImproved === true && Number(result.rank) > 0;
   const finishers = Number(result.finishers) || 0;
-  const rankText = showRank ? (finishers >= Number(result.rank) ? `${result.rank}위 / 귀환 ${finishers}명` : `${result.rank}위`) : null;
+  const rankText = showRank ? (finishers >= Number(result.rank) ? `${result.rank}위 / ${finishers}명` : `${result.rank}위`) : null;
   return {
     eyebrow: "HAERUJILOT · DAILY MUDFLAT",
     dateLine: `${String(result.date).replaceAll("-", ".")} · ${result.stage}단계${options.stageName ? ` ${options.stageName}` : ""}`,

@@ -61,7 +61,7 @@ test("the daily share card shows a rank only for a saved, improved, completed re
   assert.equal(card.title, "오늘의 갯벌 귀환 성공");
   assert.equal(card.scoreText, "48,250");
   assert.equal(card.scoreUnit, "점");
-  assert.equal(card.rankText, "12위 / 귀환 87명");
+  assert.equal(card.rankText, "12위 / 87명");
   assert.equal(card.badge, "대왕 박하지 포획");
   assert.deepEqual(card.stats, [{ label: "채집", value: "161마리" }, { label: "원정 시간", value: "5:12" }, { label: "남은 체력", value: "37" }]);
   assert.equal(card.link, "games.example.com/haeru");

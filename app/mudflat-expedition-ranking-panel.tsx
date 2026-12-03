@@ -57,7 +57,7 @@ export function MudflatExpeditionRankingPanel() {
     <summary>
       <span className="ms-daily-event-label">원정 순위</span>
       <span className="ms-daily-summary-copy"><b>일반 원정 순위</b><small>1단계부터 시작한 일반 원정 · 주간·역대</small></span>
-      {payload?.week.participant && <strong>{payload.week.participant.rank}위</strong>}
+      {payload?.week.participant && <strong>{mudflatExpeditionRankLabel(payload.week.participant.rank, payload.week.players)}</strong>}
       <i aria-hidden="true">⌄</i>
     </summary>
     <div className="ms-daily-content">
