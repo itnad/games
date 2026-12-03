@@ -5,6 +5,7 @@ import {
   mudflatDailyDefaultName,
   mudflatDailyRecordIsBetter,
   mudflatKstDate,
+  mudflatPreviousKstDate,
   normalizeMudflatDailyName,
   validMudflatDailyParticipantId,
 } from "../app/mudflat-daily-challenge.js";
@@ -41,4 +42,13 @@ test("daily identities and public names are bounded before submission", () => {
   assert.equal(mudflatDailyDefaultName("12345678-abcd-ef00"), "갯벌꾼 EF00");
   assert.equal(validMudflatDailyParticipantId("12345678-abcd-ef00"), true);
   assert.equal(validMudflatDailyParticipantId("short"), false);
+});
+
+test("yesterday's mudflat is the previous KST date, across month and year boundaries", () => {
+  assert.equal(mudflatPreviousKstDate("2026-12-03"), "2026-12-02");
+  assert.equal(mudflatPreviousKstDate("2026-03-01"), "2026-02-28");
+  assert.equal(mudflatPreviousKstDate("2028-03-01"), "2028-02-29");
+  assert.equal(mudflatPreviousKstDate("2027-01-01"), "2026-12-31");
+  assert.equal(mudflatPreviousKstDate(mudflatKstDate(Date.parse("2026-11-08T15:30:00Z"))), "2026-11-08", "KST 자정이 지나면 전날은 UTC 날짜와 같다");
+  assert.deepEqual(mudflatDailyChallengeForDate(mudflatPreviousKstDate("2026-11-10")), mudflatDailyChallengeForDate("2026-11-09"));
 });

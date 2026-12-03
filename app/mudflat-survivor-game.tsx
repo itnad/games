@@ -2828,7 +2828,7 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
   const submitDailyRecord = useCallback((result: MudflatDailyResult) => {
     setDailyResult({ ...result, submission: "submitting", message: "" });
     void submitMudflatDailyResult(result)
-      .then(({ participant, improved }) => setDailyResult((current) => current ? { ...current, submission: "saved", rank: participant.rank, recordImproved: improved, message: "" } : current))
+      .then(({ participant, improved, finishers }) => setDailyResult((current) => current ? { ...current, submission: "saved", rank: participant.rank, finishers, recordImproved: improved, message: "" } : current))
       .catch((error) => setDailyResult((current) => current ? { ...current, submission: "failed", message: error instanceof Error ? error.message : "기록을 등록하지 못했습니다." } : current));
   }, []);
 

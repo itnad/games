@@ -24,7 +24,7 @@
 | `mudflat-dev-build.js` | 맞춤 원정 빌드 명세의 기본값·검증·캠페인 변환·시드 결정(순수 함수) |
 | `mudflat-daily-challenge.js` | 한국 표준시 기준 일일 단계·시드와 익명 이름 규칙 |
 | `mudflat-daily-challenge-panel.tsx` | 오늘의 갯벌 진입, 통합 순위, 결과 공유 카드 |
-| `api/haeru-daily/route.ts` | 일일 기록 조회·최초 결과 등록과 입력 검증 |
+| `api/haeru-daily/route.ts` | 일일 기록 조회·최초 결과 등록과 입력 검증. GET은 오늘의 상위 20명·귀환 인원·내 기록과 `previous`(어제 조건·귀환 인원·상위 3명·내 최종 기록)를 돌려줍니다. 내 순위는 같은 정렬 기준으로 앞선 귀환 기록 수를 세어 정합니다(`readParticipantRank`). 응답에는 참가자 ID를 싣지 않습니다 |
 
 최상위 게임 파일에 새 순수 계산을 직접 늘리지 않습니다. 지형, 확률, 가격, 충돌 규칙은 독립 모듈로 옮기고 Node 테스트에서 검증합니다.
 

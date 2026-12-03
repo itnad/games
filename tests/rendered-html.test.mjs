@@ -4971,6 +4971,20 @@ test("offers one shared daily Mudflat ranking without overwriting ordinary exped
   assert.match(route, /lt\(mudflatDailyResults.score, candidate.score\)/);
   assert.match(route, /orderBy\(desc\(mudflatDailyResults.score\), desc\(mudflatDailyResults.caught\), asc\(mudflatDailyResults.elapsed\)/);
   assert.match(schema, /uniqueIndex\("mudflat_daily_results_date_participant_unique"\)/);
+  // 내 순위는 상위 20·100명 안에서 찾지 않고, 같은 정렬 기준으로 나보다 앞선 귀환 기록 수를 세어 정한다(몇 위든 정확).
+  assert.match(route, /async function readParticipantRank\(challengeDate: string, record: RankedRecord \| null\)/);
+  assert.match(route, /\.select\(\{ ahead: count\(\) \}\)/);
+  assert.match(route, /and\(eq\(mudflatDailyResults\.score, record\.score\), eq\(mudflatDailyResults\.caught, record\.caught\), eq\(mudflatDailyResults\.elapsed, record\.elapsed\), lt\(mudflatDailyResults\.id, record\.id\)\)/);
+  assert.equal((route.match(/rank: await readParticipantRank\(challenge\.date, participant\)/g) ?? []).length, 2, "GET과 POST 모두 같은 순위 계산");
+  assert.doesNotMatch(route, /readRanking\(challenge\.date, 100\)|leaderboard\.findIndex/);
+  // 어제의 갯벌: 전날 KST 조건, 귀환 인원, 상위 3명, 내 최종 순위. 참가자 ID는 응답에 싣지 않는다.
+  assert.match(route, /const previousChallenge = mudflatDailyChallengeForDate\(mudflatPreviousKstDate\(challenge\.date\)\);/);
+  assert.match(route, /leaderboard: \(await readRanking\(previousChallenge\.date, 3\)\)/);
+  assert.match(route, /const \{ participantId: _hidden, \.\.\.rest \} = entry;\s*return rest;/);
+  const dailyPanel = await readFile(new URL("../app/mudflat-daily-challenge-panel.tsx", import.meta.url), "utf8");
+  assert.match(dailyPanel, /<details className="ms-daily-ranking ms-daily-yesterday">/);
+  assert.match(dailyPanel, /mudflatDailyRankLabel\(payload\.participant\.rank, payload\.finishers\)/);
+  assert.match(dailyPanel, /mudflatDailyRankLabel\(result\.rank, result\.finishers\)/);
   assert.match(styles, /\.ms-daily-card/);
   assert.match(styles, /folded event banner/);
   assert.match(styles, /Mobile setup hierarchy/);
