@@ -46,6 +46,10 @@ export type MudflatDailyResult = MudflatDailyStart & {
   message?: string;
 };
 
+export function createMudflatParticipantId() {
+  return createParticipantId();
+}
+
 function createParticipantId() {
   if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
   const bytes = crypto.getRandomValues(new Uint8Array(16));

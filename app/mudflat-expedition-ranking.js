@@ -105,7 +105,7 @@ function integerInRange(value, minimum, maximum) {
 
 /**
  * 서버가 받는 기록 검증. 성공 단계에 비해 점수·채집 수가 지나치게 크면 거절한다.
- * supervised는 AI 감독모드 원정 기록(순위에 따로 표시하고, 사람이 직접 한 기록과 슬롯을 나눈다).
+ * supervised는 AI 감독모드 원정 기록(등록마다 새 참가자 ID로 올라가며, 순위에서는 직접 플레이와 똑같이 보인다).
  * @returns {{ record: { clearedStages: number, score: number, caught: number, level: number, skills: { id: string, level: number }[], rescues: number, supervised: boolean } } | { error: string }}
  */
 export function validateMudflatExpeditionRecord(payload) {

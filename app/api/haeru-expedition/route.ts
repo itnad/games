@@ -24,7 +24,7 @@ type Row = typeof mudflatExpeditionResults.$inferSelect;
 
 // 응답에는 참가자 ID를 싣지 않고, 기술은 [{ id, level }]로 풀어 준다.
 function publicEntry(row: Row) {
-  const { participantId: _hidden, skills, createdAt: _created, period: _period, ...rest } = row;
+  const { participantId: _hidden, skills, createdAt: _created, period: _period, supervised: _supervised, ...rest } = row;
   return { ...rest, skills: parseMudflatExpeditionSkills(skills) };
 }
 
@@ -55,13 +55,14 @@ async function readRank(period: string, record: Row) {
   return Number(row?.ahead ?? 0) + 1;
 }
 
-// 기록 수(직접 플레이와 감독모드 기록을 각각 센다).
-async function readEntryCount(period: string) {
+// 순위에 오른 참가자 수. 감독모드 기록은 등록마다 새 참가자라 한 명으로 센다.
+async function readPlayers(period: string) {
   const [row] = await getDb().select({ total: count() }).from(mudflatExpeditionResults).where(eq(mudflatExpeditionResults.period, period));
   return Number(row?.total ?? 0);
 }
 
-// 참가자의 기록은 직접 플레이(supervised=false)와 AI 감독모드(supervised=true)가 기간마다 따로 한 행씩이다.
+// 직접 플레이는 기기의 참가자 ID로 기간마다 최고 기록 한 행이다. 감독모드는 등록할 때마다 새로 만든 참가자 ID를
+// 쓰므로 매번 다른 사람처럼 새 행이 되고(이름 바꿔 다시 등록하면 같은 행), 순위에서는 직접 플레이와 똑같이 다룬다.
 async function readParticipant(period: string, participantId: string | null, supervised: boolean) {
   if (!validMudflatDailyParticipantId(participantId)) return null;
   return (await getDb()
@@ -75,13 +76,12 @@ async function rankedParticipant(period: string, row: Row | null) {
   return row ? { ...publicEntry(row), rank: await readRank(period, row) } : null;
 }
 
-async function readBoard(period: string, participantId: string | null, withLeaderboard: boolean) {
+async function readBoard(period: string, participantId: string | null, withLeaderboard: boolean, supervised = false) {
   return {
     period,
-    entries: await readEntryCount(period),
+    players: await readPlayers(period),
     leaderboard: withLeaderboard ? (await readRanking(period)).map((row, index) => ({ ...publicEntry(row), rank: index + 1 })) : [],
-    participant: await rankedParticipant(period, await readParticipant(period, participantId, false)),
-    participantSupervised: await rankedParticipant(period, await readParticipant(period, participantId, true)),
+    participant: await rankedParticipant(period, await readParticipant(period, participantId, supervised)),
   };
 }
 
@@ -137,8 +137,8 @@ export async function POST(request: Request) {
     return Response.json({
       accepted: true,
       improved: { week: improvedWeek, allTime: improvedAllTime },
-      week: await readBoard(week, participantId, false),
-      allTime: await readBoard(MUDFLAT_EXPEDITION_ALL_TIME, participantId, false),
+      week: await readBoard(week, participantId, false, validated.record.supervised),
+      allTime: await readBoard(MUDFLAT_EXPEDITION_ALL_TIME, participantId, false, validated.record.supervised),
     });
   } catch (error) {
     return Response.json({ error: errorMessage(error) }, { status: 500 });

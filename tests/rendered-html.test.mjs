@@ -5053,9 +5053,17 @@ test("Haerujilot normal expeditions register to weekly and all-time rankings onl
   assert.match(game, /eligible: supervisedCampaign\.rankEligible === true,\n\s*supervised: true,/);
   assert.match(game, /<span><small>직접 사인<\/small><b>\{supervisorDefeatReason\}<\/b><\/span><\/div>\{expeditionOutcome && <MudflatExpeditionRecordPanel key=\{runId\} outcome=\{expeditionOutcome\} \/>\}/);
   assert.match(panel, /body: JSON\.stringify\(\{ participantId, displayName: normalizedName, \.\.\.record, supervised \}\)/);
-  assert.match(panel, /supervised \? "감독 기록 등록" : "순위 등록"/);
+  // 감독모드 기록은 결과 화면마다 새 참가자 ID·새 기본 이름으로 일반 기록과 함께 올라간다(표시 구분 없음). 기기의 이름은 건드리지 않는다.
+  assert.match(panel, /const \[supervisedId\] = useState\(\(\) => \{\n\s*if \(!supervised\) return "";\n\s*try \{ return createMudflatParticipantId\(\); \}/);
+  assert.match(panel, /const participantId = supervised \? supervisedId : getMudflatParticipantIdentity\(\)\.participantId;/);
+  assert.match(panel, /if \(!supervised\) window\.localStorage\.setItem\(MUDFLAT_DAILY_NAME_KEY, normalizedName\);/);
+  assert.match(panel, /registeredName === null \? "순위 등록" :/);
+  assert.doesNotMatch(panel, /"AI 감독모드 · "|is-supervised|participantSupervised/);
+  assert.doesNotMatch(styles, /is-supervised/);
   assert.match(route, /eq\(mudflatExpeditionResults\.supervised, supervised\)/);
-  assert.match(route, /participantSupervised: await rankedParticipant\(period, await readParticipant\(period, participantId, true\)\)/);
+  assert.match(route, /readBoard\(week, participantId, false, validated\.record\.supervised\)/);
+  assert.match(route, /const \{ participantId: _hidden, skills, createdAt: _created, period: _period, supervised: _supervised, \.\.\.rest \} = row;/);
+  assert.doesNotMatch(route, /participantSupervised/);
   assert.match(game, /totalCaught: \(current\.totalCaught \?\? 0\) \+ runtime\.caught/);
   assert.match(game, /const next: Campaign = \{ \.\.\.rescued, rescues: \(rescued\.rescues \?\? 0\) \+ 1 \};/);
   assert.match(game, /rankEligible: value\.rankEligible === true/);
@@ -5066,7 +5074,6 @@ test("Haerujilot normal expeditions register to weekly and all-time rankings onl
   assert.match(game, /<MudflatDailyChallengePanel onStart=\{beginDailyChallenge\} hasActiveRun=\{Boolean\(savedRun\)\} \/>\n\s*<MudflatExpeditionRankingPanel \/>/);
   // 등록 화면: 이름을 확정해 등록, 등록 뒤에는 이름을 바꿔 다시 등록할 수 있다. 자격이 없거나 0단계면 버튼이 없다.
   assert.match(panel, /const canRegister = eligible && record\.clearedStages > 0;/);
-  assert.match(panel, /window\.localStorage\.setItem\(MUDFLAT_DAILY_NAME_KEY, normalizedName\)/);
   assert.match(panel, /registeredName === normalizedName \? "등록 완료" : "이름 바꿔 등록"/);
   assert.match(panel, /data-compact-text="true"/);
   // 서버: 주간(KST 월요일)과 역대에 함께 반영, 정렬은 성공 단계 → 점수 → 채집 수 → 먼저 남긴 기록, 참가자 ID는 응답에서 뺀다.
@@ -5074,7 +5081,6 @@ test("Haerujilot normal expeditions register to weekly and all-time rankings onl
   assert.match(route, /submitToPeriod\(week, participantId, displayName, validated\.record\)/);
   assert.match(route, /submitToPeriod\(MUDFLAT_EXPEDITION_ALL_TIME, participantId, displayName, validated\.record\)/);
   assert.match(route, /orderBy\(desc\(mudflatExpeditionResults\.clearedStages\), desc\(mudflatExpeditionResults\.score\), desc\(mudflatExpeditionResults\.caught\), asc\(mudflatExpeditionResults\.id\)\)/);
-  assert.match(route, /const \{ participantId: _hidden, skills, createdAt: _created, period: _period, \.\.\.rest \} = row;/);
   assert.doesNotMatch(route, /payload\.period|payload\.week/, "기간은 서버가 정한다");
   assert.match(schema, /uniqueIndex\("mudflat_expedition_results_period_participant_mode_unique"\)\.on\(table\.period, table\.participantId, table\.supervised\)/);
   assert.match(migration, /CREATE TABLE `mudflat_expedition_results`/);
