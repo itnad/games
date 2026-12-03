@@ -27,7 +27,7 @@
 | `mudflat-daily-share-card.ts` | 결과 공유 이미지(1080×1350 캔버스 → PNG). 문구는 `mudflat-daily-challenge.js`의 `mudflatDailyShareCard`가 정함 |
 | `mudflat-expedition-ranking.js` | 일반 원정 순위 규칙: KST 주 시작일(`mudflatKstWeekStart`), 쓰러진 원정의 기록 생성(`mudflatExpeditionRecord`), 정렬 비교, 기술 목록·수치 상한 검증(`validateMudflatExpeditionRecord`) |
 | `mudflat-expedition-ranking-panel.tsx` | 메인 화면 `일반 원정 순위` 카드(주간·역대 탭)와 쓰러짐 화면 `이번 원정 기록` 등록 패널 |
-| `api/haeru-expedition/route.ts` | 원정 순위 조회·등록. 기간(이번 주 KST 월요일 날짜·`all`)은 서버가 정하고, 등록 한 번에 두 기간을 모두 반영합니다. 더 좋은 기록이면 교체, 아니면 이름만 갱신합니다. 내 순위는 앞선 기록 수 + 1. 응답에는 참가자 ID를 싣지 않습니다 |
+| `api/haeru-expedition/route.ts` | 원정 순위 조회·등록. 기간(이번 주 KST 월요일 날짜·`all`)은 서버가 정하고, 등록 한 번에 두 기간을 모두 반영합니다. `supervised` 기록은 같은 참가자의 직접 플레이 기록과 다른 슬롯입니다. 더 좋은 기록이면 교체, 아니면 이름만 갱신합니다. 내 순위는 앞선 기록 수 + 1, `entries`는 기간의 기록 수이고 GET은 `participant`(직접)와 `participantSupervised`를 따로 돌려줍니다. 응답에는 참가자 ID를 싣지 않습니다 |
 | `indexed-png.js` | 캔버스 픽셀을 256색 팔레트로 줄여 8비트 인덱스 PNG로 인코딩(`CompressionStream` 없으면 캔버스 기본 PNG로 대체) |
 | `api/haeru-daily/route.ts` | 일일 기록 조회·최초 결과 등록과 입력 검증. GET은 오늘의 상위 20명·귀환 인원·내 기록과 `previous`(어제 조건·귀환 인원·상위 3명·내 최종 기록)를 돌려줍니다. 내 순위는 같은 정렬 기준으로 앞선 귀환 기록 수를 세어 정합니다(`readParticipantRank`). 응답에는 참가자 ID를 싣지 않습니다 |
 
@@ -49,7 +49,7 @@
 - 대왕 박하지 강화는 엔진의 `mudflatBossHpMultiplier`(5단계부터 2배씩, 9단계 이후 32배)·`mudflatBossSkills`(단계별 기술)·`mudflatBossSkillStats`·`mudflatBossNextSkill`(직전 기술 제외, 저장 난수)로 정합니다. 보스 생물에 `bossSkill`·`bossSkillPhase`(기술 안 경과 시간)·`bossSkillClock`(다음 기술까지)·`bossSkillPrev`·`chargeX/Y`(돌진 방향)·`jumpX/Y`(착지 지점)를 선택 항목으로 저장하고, 기술 중에는 `advanceBossSkill`이 이동을 맡아 일반 추격 분기를 건너뜁니다. 보스 투사체는 `bossFireballs`(플레이어 파이어볼과 같은 모양·비행)와 `bossClaws`(보스 id·기준점·각도·거리·왕복 단계·맞힌 단계)로 돌아가고, 소환된 복어는 기존 `puffer-rush` 이벤트 생물입니다. 등장 시각은 런타임 `bossSpawnAt`(기본 200초)이며 개발 페이지 launch의 `bossEarly`가 8초로 바꿉니다. 모두 이어하기 저장에 들어가고 예전 저장은 빈 배열·200초로 보완합니다. 감독 로그에는 `boss-skill`(기술 이름) 이벤트가 남습니다.
 - `Campaign.gemsCollected`는 플레이어에게 실제로 도착한 경험치 보석의 캠페인 누적 수입니다. 런타임 `gemsCollected`가 원정 중 올라가고 단계 성공 시 되돌려 씁니다. 소쿠리의 달인 상태(`guardBasketPullClock`, `guardBasketCharges`, `guardBasketRechargeClock`, `guardBasketFlashLife`, `guardBasketInvulnerable`)는 런타임에만 있으며 이어하기 저장에 포함되고, 예전 저장은 0과 완충 1회로 보완합니다.
 - 런타임은 `skillInventory`(인벤토리 전체)와 `activeSkills`를 들고 다니고, 효과 계산이 읽는 `runtime.levels`에는 기본 기술과 활성 기술만 남깁니다. 단계 성공 시 `skillInventory`와 `activeSkills`를 캠페인에 되돌려 씁니다. 이어하기 저장은 세 값을 모두 담고, `decodeMudflatRun`은 예전 저장의 `levels`를 인벤토리로 보고 활성 목록을 보완합니다.
-- `Campaign.rankEligible`·`totalCaught`·`rescues`는 일반 원정 순위용입니다. `rankEligible`은 `beginAtStage`가 일반 모드·1단계·비밀 진입 아님일 때만 true로 정하고 개발 도구 런치는 항상 false로 덮어씁니다(필드가 없는 예전 저장은 자격 없음). `totalCaught`는 단계 성공 때 그 단계 `runtime.caught`를 더하고, `rescues`는 구조 재도전마다 1 늘립니다. 쓰러지면 단계 진입 체크포인트와 런타임의 레벨·`skillInventory`·`activeSkills`로 `mudflatExpeditionRecord`를 만들어 쓰러짐 화면에 넘깁니다. 이어하기 저장은 세 필드를 그대로 싣고 형식이 틀리면 거절합니다.
+- `Campaign.rankEligible`·`totalCaught`·`rescues`는 일반 원정 순위용입니다. `rankEligible`은 `beginAtStage`가 일반 모드·1단계·비밀 진입 아님일 때만 true로 정하고, 개발 도구 런치는 false로 덮어쓰되 감독모드이면서 `mudflatIsFreshExpeditionStart`가 참이고 보스 조기 등장이 아니면 true로 둡니다(필드가 없는 예전 저장은 자격 없음). `totalCaught`는 단계 성공 때 그 단계 `runtime.caught`를 더하고, `rescues`는 구조 재도전마다 1 늘립니다. 쓰러지면 단계 진입 체크포인트와 런타임의 레벨·`skillInventory`·`activeSkills`로 `mudflatExpeditionRecord`를 만들어 쓰러짐 화면에 넘깁니다. 이어하기 저장은 세 필드를 그대로 싣고 형식이 틀리면 거절합니다.
 - `Runtime`: 진행 중 원정의 플레이어, 월드 엔티티, 타이머, 이펙트, `seed`, `rngState`입니다.
 - `Hud`: 화면 표시용 축약 상태입니다. `levels`에는 작동 중인 기술(기본 + 활성)만, `inventoryLevels`에는 보관 기술까지 포함한 기술 인벤토리 전체가 있습니다. 레벨업 선택지와 일시정지 화면의 레벨은 `inventoryLevels`로 표시합니다(활성 레벨로 표시하면 보관 기술이 `Lv.0`으로 보여 초기화된 것처럼 보임). 보조 목표 카운터용 `rocksFlipped`와 보관 중인 기술 수 `storedSkillCount`를 함께 복사합니다. 기술 상세 패널(`mudflatSkillDetail`)은 호미봇·건곤대나이 문구에 호미질·돌뒤집개 레벨을 함께 받아 "결과 등급 기준"을 표시합니다.
 - `choiceIds`, `nextSequence`: 기술 선택 복원과 엔티티 ID 충돌 방지용입니다.
@@ -58,7 +58,7 @@
 
 오늘의 갯벌 참가자 ID와 표시 이름은 일반 진행 저장과 별도인 브라우저 로컬 설정입니다. `/haeru-dev` 저장값 내보내기에는 포함하지 않습니다. 다른 기기로 복사하면 동일 참가자를 사칭할 수 있기 때문입니다. 공개 순위 기록은 D1의 `mudflat_daily_results`에 저장하며 `(challenge_date, participant_id)` 고유 인덱스로 하루 한 행만 유지합니다. 도전 횟수는 저장·공개하지 않고 성공 여부, 점수, 채집 수, 소요 시간 순으로 더 좋은 귀환 기록만 원자적으로 갱신합니다.
 
-일반 원정 순위는 D1의 `mudflat_expedition_results`에 저장합니다. `period`(주간은 KST 월요일 날짜, 역대는 `all`)와 참가자 ID의 고유 인덱스로 기간마다 한 행만 두고, 성공 단계·점수·채집 수·레벨·기술(JSON 텍스트)·구조 재도전 횟수를 기록합니다. 참가자 ID와 이름은 오늘의 갯벌과 같은 로컬 설정을 쓰므로 마찬가지로 `/haeru-dev` 내보내기에 넣지 않습니다.
+일반 원정 순위는 D1의 `mudflat_expedition_results`에 저장합니다. `period`(주간은 KST 월요일 날짜, 역대는 `all`)·참가자 ID·`supervised`(AI 감독모드 기록 여부)의 고유 인덱스로 기간마다 직접 플레이·감독모드 기록을 한 행씩 두고(마이그레이션 0005·0006), 성공 단계·점수·채집 수·레벨·기술(JSON 텍스트)·구조 재도전 횟수를 기록합니다. 참가자 ID와 이름은 오늘의 갯벌과 같은 로컬 설정을 쓰므로 마찬가지로 `/haeru-dev` 내보내기에 넣지 않습니다.
 
 ## 4. 결정적 난수
 
@@ -100,7 +100,7 @@
 - **호미질**: 플레이어에서 720px(`MUDFLAT_SUPERVISOR_CLAM_SEARCH_RANGE`) 안의 조개구멍 가운데, 구멍 앞까지 걸어가는 시간 + 남은 호미질 시간(+ 여유 0.4초, 이미 고른 구멍과 파던 구멍은 0.1초) 동안 어떤 생물도 그 자리에 닿지 못하는 가장 가까운 구멍을 고릅니다. 쫓아오는 게는 접근 속도 × 그 시간만큼, 쫓아오지 않는 생물은 고정 여유(새로 고를 때 46px, 이미 고른 구멍 20px), 복어·보스·채집 불가 생물은 170px 이상을 비워야 합니다. 예전에는 게가 72px(구멍은 88px) 안에 있으면 남은 시간과 상관없이 멈추거나 구멍을 바꿔, 0.5초 남은 호미질을 버리고 가던 구멍을 자꾸 바꿨습니다. 호미질 자리에 선 동안에는 멀리 있는 게들의 무리 벌점 합으로 자리를 뜨지 않습니다(바위·운석·접촉 여유 안의 생물만 봅니다). 그보다 먼 구멍은 쫓지 않습니다. 진행 중인 호미질과 잠긴 목표가 없을 때만 뒤집던 바위가 이동 목표가 됩니다. 감독모드에서는 이 범위 안의 구멍 수를 기준으로 조개구멍을 보충합니다.
 - 목표를 포기할 때마다 감독 플레이 로그에 `target-released`(도달 경로 없음·진전 없음·체력이 줄지 않음·추격 거리 초과·제시간에 잡기 어려움)를 남깁니다. 대왕 박하지는 `boss-spawned`·`boss-caught`를 남기고 `stage-clear`에 포획 여부(놓쳤으면 남은 체력 비율)를 적습니다. 각 기록에는 바닥에 남은 경험치 수·합(`pickupCount`·`pickupXp`)과 현재 경험치(`xp`·`nextXp`)가 함께 들어갑니다.
 
-감독모드는 일반 저장, 진행 중 이어하기, 열린 단계, 최고 점수와 오늘의 갯벌 순위에 쓰지 않습니다. 시작 전 저장도 지우지 않으므로 관전을 끝낸 뒤 기존 원정을 그대로 이어갈 수 있습니다. 감독 AI가 죽으면 마지막 직접 피해 원인을 결과 화면에 남겨 밸런스 분석에 사용합니다.
+감독모드는 일반 저장, 진행 중 이어하기, 열린 단계, 최고 점수와 오늘의 갯벌 순위에 쓰지 않습니다. 일반 원정 순위에는 아무것도 없는 1단계(`mudflatIsFreshExpeditionStart`: 1단계·코인 0·레벨 1·기본 기술만·장비 0·체력 가득·해금 집계 0, 보스 조기 등장 아님)에서 시작한 감독 원정만, 결과 화면에서 감독이 `감독 기록 등록`을 고를 때 `supervised` 기록으로 올라갑니다. 자동으로는 올리지 않습니다. 시작 전 저장도 지우지 않으므로 관전을 끝낸 뒤 기존 원정을 그대로 이어갈 수 있습니다. 감독 AI가 죽으면 마지막 직접 피해 원인을 결과 화면에 남겨 밸런스 분석에 사용합니다.
 
 베이스캠프 안에서는 호미·집게·투사체 같은 채집 행동만 취소합니다. 캠프가 나타나기 전에 그 자리에 떨어진 경험치 보석과 이미 플레이어에게 날아오던 경험치는 캠프 안에서도 계속 흡수되어 정상적으로 경험치가 올라갑니다.
 

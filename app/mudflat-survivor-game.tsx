@@ -7,7 +7,7 @@ import { GameObjectiveGuide } from "./game-objective-guide";
 import { PAPEROID_BUILD_ID } from "./app-version";
 import { MudflatDailyChallengePanel, MudflatDailyResultPanel, submitMudflatDailyResult, type MudflatDailyResult, type MudflatDailyStart } from "./mudflat-daily-challenge-panel";
 import { MudflatExpeditionRankingPanel, MudflatExpeditionRecordPanel, type MudflatExpeditionOutcome } from "./mudflat-expedition-ranking-panel";
-import { mudflatExpeditionRecord } from "./mudflat-expedition-ranking.js";
+import { mudflatExpeditionRecord, mudflatIsFreshExpeditionStart } from "./mudflat-expedition-ranking.js";
 import { MudflatHoldButton, MudflatRetryButton } from "./mudflat-retry-button";
 import { createRescueRetryCampaign, createStageEntryCheckpoint, mudflatRescueCost } from "./mudflat-retry.js";
 import { registerDevEntryTap, withSecretExpeditionSkills } from "./mudflat-secret-entry.js";
@@ -2722,9 +2722,11 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
       stage: Math.max(1, Math.floor(launch.campaign.stage)),
       hp: Math.max(1, Math.min(launch.campaign.hp, launch.campaign.maxHp)),
       pendingSkillDiscovery: false,
-      // 개발 도구로 시작한 원정은 프리셋·빌더·감독 모두 원정 순위에 등록하지 않는다.
+      // 개발 도구로 시작한 원정은 원정 순위에 등록하지 않는다. 단, 아무것도 없는 1단계에서 시작한 AI 감독모드 원정은
+      // 쓰러진 뒤 감독이 고르면 ‘AI 감독모드’ 기록으로 등록할 수 있다(맞춤 빌드·보스 조기 등장은 제외).
       rankEligible: false,
     };
+    nextCampaign.rankEligible = supervisor && !launch.bossEarly && mudflatIsFreshExpeditionStart(nextCampaign, createCampaign(GENERAL_CHARACTER.id, "normal", 1));
     const runtime = makeRuntime(nextCampaign, launch.seed);
     runtime.firstMoveGuide = launch.tutorial ? createFirstMoveGuide() : null;
     if (launch.bossEarly) runtime.bossSpawnAt = MUDFLAT_BOSS_EARLY_SPAWN_SECONDS;
@@ -2868,6 +2870,13 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
       runtime.ended = true; runtime.paused = true; snapshot(runtime);
       appendSupervisorEvent("run-ended", `사망 원인: ${supervisorLastDamageRef.current}`, runtime);
       setSupervisorDefeatReason(supervisorLastDamageRef.current);
+      // 감독모드 기록은 자동으로 남기지 않고, 결과 화면에서 감독이 등록을 고를 때만 순위에 올린다.
+      const supervisedCampaign = stageEntryRef.current ?? campaignRef.current;
+      setExpeditionOutcome(supervisedCampaign ? {
+        eligible: supervisedCampaign.rankEligible === true,
+        supervised: true,
+        record: { ...mudflatExpeditionRecord({ ...supervisedCampaign, stage: runtime.stage }, { level: runtime.level, levels: runtime.skillInventory, activeSkills: runtime.activeSkills }), rescues: 0 },
+      } : null);
       campaignRef.current = null;
       setCampaign(null);
       setScreen("defeat");
@@ -5874,7 +5883,7 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
     </main>;
   }
 
-  if (screen === "defeat" && supervisorActive) return <main className="ms-shell ms-result defeat ms-supervisor-result"><MudflatTopbar onExit={onExit} /><section><img className="ms-defeat-art" src={MUDFLAT_DEFEAT_ART_SRC} width={MUDFLAT_DEFEAT_ART_WIDTH} height={MUDFLAT_DEFEAT_ART_HEIGHT} decoding="async" alt="갯벌에 쓰러진 해루질럿" /><small>SUPERVISOR RUN ENDED</small><h1>감독모드가 종료되었습니다</h1><p>실제 게임 판정으로 자동 플레이한 결과입니다. 일반 기록과 저장에는 반영되지 않았습니다.</p><div className="ms-result-grid"><span><small>종료 스테이지</small><b>{hud.stage}</b></span><span><small>완료 단계</small><b>{supervisorClears}</b></span><span><small>최종 레벨</small><b>{hud.level}</b></span><span><small>직접 사인</small><b>{supervisorDefeatReason}</b></span></div><div className="ms-result-actions"><button type="button" onClick={copySupervisorLog}>{supervisorLogCopyStatus || "플레이 로그 복사"}</button><button type="button" onClick={() => window.location.assign("/haeru-dev")}>개발 도구로 돌아가기</button><button type="button" onClick={reset}>해루질럿 메인</button></div></section></main>;
+  if (screen === "defeat" && supervisorActive) return <main className="ms-shell ms-result defeat ms-supervisor-result"><MudflatTopbar onExit={onExit} /><section><img className="ms-defeat-art" src={MUDFLAT_DEFEAT_ART_SRC} width={MUDFLAT_DEFEAT_ART_WIDTH} height={MUDFLAT_DEFEAT_ART_HEIGHT} decoding="async" alt="갯벌에 쓰러진 해루질럿" /><small>SUPERVISOR RUN ENDED</small><h1>감독모드가 종료되었습니다</h1><p>실제 게임 판정으로 자동 플레이한 결과입니다. 일반 기록과 저장에는 반영되지 않았습니다.</p><div className="ms-result-grid"><span><small>종료 스테이지</small><b>{hud.stage}</b></span><span><small>완료 단계</small><b>{supervisorClears}</b></span><span><small>최종 레벨</small><b>{hud.level}</b></span><span><small>직접 사인</small><b>{supervisorDefeatReason}</b></span></div>{expeditionOutcome && <MudflatExpeditionRecordPanel key={runId} outcome={expeditionOutcome} />}<div className="ms-result-actions"><button type="button" onClick={copySupervisorLog}>{supervisorLogCopyStatus || "플레이 로그 복사"}</button><button type="button" onClick={() => window.location.assign("/haeru-dev")}>개발 도구로 돌아가기</button><button type="button" onClick={reset}>해루질럿 메인</button></div></section></main>;
 
   if (screen === "defeat") return <main className="ms-shell ms-result defeat"><MudflatTopbar onExit={onExit} /><section><img className="ms-defeat-art" src={MUDFLAT_DEFEAT_ART_SRC} width={MUDFLAT_DEFEAT_ART_WIDTH} height={MUDFLAT_DEFEAT_ART_HEIGHT} decoding="async" alt="갯벌에 쓰러진 해루질럿" /><small>EXPEDITION ENDED</small><h1><span>갯벌에서</span>{" "}<span>힘이 다했습니다</span></h1><p><span>갯벌에는 여러가지 위험이 도사리고 있습니다.</span><br /><span>절대로 자만하지 말고 안전한 해루질 하세요.</span></p><div className="ms-result-grid"><span><small>도전 스테이지</small><b>{hud.stage}</b></span><span><small>잡은 수</small><b>{hud.caught}</b></span><span><small>레벨</small><b>{hud.level}</b></span><span><small>대왕 박하지</small><b>{hud.bossCaught ? "포획" : "놓침"}</b></span></div>{expeditionOutcome && <MudflatExpeditionRecordPanel key={runId} outcome={expeditionOutcome} />}<p className="ms-reentry-note">스테이지 진입 시점의 장비·기술·경험치로 복구됩니다.<br />보유 코인의 30%인 <strong>{defeatRescueCost.toLocaleString()}C</strong>가 구조 비용으로 차감됩니다.</p><div className="ms-result-actions"><button onClick={reset}>메인 화면으로</button><MudflatRetryButton onRetry={retryFromCheckpoint} onSecretRetry={retryFromCheckpoint}>{hud.stage === 9 ? "끝없는 물때 구조 재도전" : `${hud.stage}단계 구조 재도전`}</MudflatRetryButton></div></section></main>;
 

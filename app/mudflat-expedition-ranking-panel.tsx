@@ -7,24 +7,24 @@ import { mudflatExpeditionSkillName, mudflatWeekRangeLabel } from "./mudflat-exp
 
 type ExpeditionSkill = { id: string; level: number };
 export type MudflatExpeditionRecord = { clearedStages: number; score: number; caught: number; level: number; skills: ExpeditionSkill[]; rescues: number };
-/** 쓰러진 원정의 기록. eligible이 false면 등록할 수 없는 이유를 보여 준다. */
-export type MudflatExpeditionOutcome = { record: MudflatExpeditionRecord; eligible: boolean };
-type ExpeditionEntry = MudflatExpeditionRecord & { id: number; rank: number; displayName: string };
-type ExpeditionBoard = { period: string; players: number; leaderboard: ExpeditionEntry[]; participant: ExpeditionEntry | null };
+/** 쓰러진 원정의 기록. eligible이 false면 등록할 수 없는 이유를 보여 준다. supervised는 AI 감독모드 원정. */
+export type MudflatExpeditionOutcome = { record: MudflatExpeditionRecord; eligible: boolean; supervised?: boolean };
+type ExpeditionEntry = MudflatExpeditionRecord & { id: number; rank: number; displayName: string; supervised: boolean };
+type ExpeditionBoard = { period: string; entries: number; leaderboard: ExpeditionEntry[]; participant: ExpeditionEntry | null; participantSupervised: ExpeditionEntry | null };
 type ExpeditionPayload = { week: ExpeditionBoard; allTime: ExpeditionBoard; error?: string };
 type SubmitPayload = { improved?: { week: boolean; allTime: boolean }; week?: ExpeditionBoard; allTime?: ExpeditionBoard; error?: string };
 
-// "12위 / 87명". 인원을 모를 때는 순위만.
-export function mudflatExpeditionRankLabel(rank: number, players?: number) {
-  return players && players >= rank ? `${rank}위 / ${players}명` : `${rank}위`;
+// "12위 / 기록 87개". 직접 플레이와 감독모드 기록을 따로 세므로 사람 수가 아니라 기록 수다. 모를 때는 순위만.
+export function mudflatExpeditionRankLabel(rank: number, entries?: number) {
+  return entries && entries >= rank ? `${rank}위 / 기록 ${entries}개` : `${rank}위`;
 }
 
-function recordLine(entry: MudflatExpeditionRecord) {
-  return `${entry.clearedStages}단계 성공 · 채집 ${entry.caught.toLocaleString()} · Lv.${entry.level}`;
+function recordLine(entry: MudflatExpeditionRecord & { supervised?: boolean }) {
+  return `${entry.supervised ? "AI 감독모드 · " : ""}${entry.clearedStages}단계 성공 · 채집 ${entry.caught.toLocaleString()} · Lv.${entry.level}`;
 }
 
 function SkillChips({ skills }: { skills: ExpeditionSkill[] }) {
-  if (!skills.length) return <p className="ms-expedition-skills is-empty">선택 기술 없이 집게·호미질만 사용</p>;
+  if (!skills.length) return <p className="ms-expedition-skills is-empty" data-compact-text="true">선택 기술 없이 집게·호미질만 사용</p>;
   return <ul className="ms-expedition-skills" aria-label="세팅한 채집기술" data-compact-text="true">
     {skills.map((skill) => <li key={skill.id}>{mudflatExpeditionSkillName(skill.id)}<b>{skill.level}</b></li>)}
   </ul>;
@@ -61,20 +61,20 @@ export function MudflatExpeditionRankingPanel() {
       <i aria-hidden="true">⌄</i>
     </summary>
     <div className="ms-daily-content">
-      <p>아무것도 없이 1단계부터 출발한 일반 모드 원정을 성공 단계 → 점수 → 채집 수 순으로 비교합니다. 원정이 끝나면 이름을 정해 등록할 수 있습니다.</p>
+      <p>아무것도 없이 1단계부터 출발한 일반 모드 원정을 성공 단계 → 점수 → 채집 수 순으로 비교합니다. 원정이 끝나면 이름을 정해 등록할 수 있습니다. AI 감독모드 기록은 따로 표시됩니다.</p>
       <div className="ms-expedition-tabs" role="group" aria-label="순위 기간">
         <button type="button" aria-pressed={tab === "week"} onClick={() => setTab("week")}>이번 주{payload ? <small>{mudflatWeekRangeLabel(payload.week.period)}</small> : null}</button>
         <button type="button" aria-pressed={tab === "allTime"} onClick={() => setTab("allTime")}>역대</button>
       </div>
-      {board?.participant && <div className="ms-daily-own is-clear ms-expedition-own">
-        <span>{mudflatExpeditionRankLabel(board.participant.rank, board.players)}</span>
-        <b>{board.participant.score.toLocaleString()}점</b>
-        <small>내 기록 · {recordLine(board.participant)}</small>
-      </div>}
+      {board && [board.participant, board.participantSupervised].map((own) => own && <div key={own.supervised ? "supervised" : "direct"} className={`ms-daily-own is-clear ms-expedition-own${own.supervised ? " is-supervised" : ""}`}>
+        <span>{mudflatExpeditionRankLabel(own.rank, board.entries)}</span>
+        <b>{own.score.toLocaleString()}점</b>
+        <small>{own.supervised ? "내 AI 감독모드 기록" : "내 기록"} · {recordLine({ ...own, supervised: false })}</small>
+      </div>)}
       {status && <p className="ms-daily-status" role="status">{status}</p>}
       {board && (board.leaderboard.length ? <ol className="ms-expedition-list">{board.leaderboard.map((entry) => <li key={entry.id} className={entry.rank <= 3 ? `rank-${entry.rank}` : undefined}>
         <em>{entry.rank}</em>
-        <span><b>{entry.displayName}</b><small>{recordLine(entry)}</small></span>
+        <span><b>{entry.displayName}</b><small className={entry.supervised ? "is-supervised" : undefined}>{recordLine(entry)}</small></span>
         <strong>{entry.score.toLocaleString()}</strong>
         <SkillChips skills={entry.skills} />
       </li>)}</ol> : <p className="ms-expedition-empty">{tab === "week" ? "이번 주에 등록된 원정 기록이 아직 없습니다." : "등록된 원정 기록이 아직 없습니다."}</p>)}
@@ -84,6 +84,7 @@ export function MudflatExpeditionRankingPanel() {
 
 export function MudflatExpeditionRecordPanel({ outcome }: { outcome: MudflatExpeditionOutcome }) {
   const { record, eligible } = outcome;
+  const supervised = outcome.supervised === true;
   const [displayName, setDisplayName] = useState(() => {
     try { return getMudflatParticipantIdentity().displayName; } catch { return ""; }
   });
@@ -104,10 +105,11 @@ export function MudflatExpeditionRecordPanel({ outcome }: { outcome: MudflatExpe
         method: "POST",
         keepalive: true,
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ participantId, displayName: normalizedName, ...record }),
+        body: JSON.stringify({ participantId, displayName: normalizedName, ...record, supervised }),
       });
       const data = await response.json() as SubmitPayload;
-      if (!response.ok || !data.week?.participant || !data.allTime?.participant) throw new Error(data.error || "기록을 등록하지 못했습니다.");
+      const slot = supervised ? "participantSupervised" : "participant";
+      if (!response.ok || !data.week?.[slot] || !data.allTime?.[slot]) throw new Error(data.error || "기록을 등록하지 못했습니다.");
       setResult(data); setRegisteredName(normalizedName);
     } catch (error) {
       setStatus(error instanceof Error ? error.message : "기록을 등록하지 못했습니다.");
@@ -116,10 +118,10 @@ export function MudflatExpeditionRecordPanel({ outcome }: { outcome: MudflatExpe
     }
   };
 
-  const weekRank = result?.week?.participant;
-  const allTimeRank = result?.allTime?.participant;
+  const weekRank = supervised ? result?.week?.participantSupervised : result?.week?.participant;
+  const allTimeRank = supervised ? result?.allTime?.participantSupervised : result?.allTime?.participant;
   return <section className="ms-expedition-record" aria-label="원정 기록 등록">
-    <header><small>EXPEDITION RECORD</small><b>이번 원정 기록</b></header>
+    <header><small>{supervised ? "SUPERVISED RECORD" : "EXPEDITION RECORD"}</small><b>{supervised ? "감독모드 원정 기록" : "이번 원정 기록"}</b></header>
     <div className="ms-expedition-record-grid">
       <span><small>성공 단계</small><b>{record.clearedStages}</b></span>
       <span><small>점수</small><b>{record.score.toLocaleString()}</b></span>
@@ -127,17 +129,20 @@ export function MudflatExpeditionRecordPanel({ outcome }: { outcome: MudflatExpe
       <span><small>레벨</small><b>{record.level}</b></span>
     </div>
     <SkillChips skills={record.skills} />
-    {!eligible ? <p className="ms-expedition-note">단계 선택이나 비밀 진입으로 시작한 원정은 순위에 등록되지 않습니다. 1단계부터 시작한 일반 원정만 등록할 수 있습니다.</p>
+    {supervised && eligible && record.clearedStages > 0 && <p className="ms-expedition-note">순위에 남길지 선택하세요. 등록하면 ‘AI 감독모드’ 표시와 함께 내 직접 플레이 기록과 따로 올라갑니다. 등록하지 않으면 아무것도 남지 않습니다.</p>}
+    {!eligible ? <p className="ms-expedition-note">{supervised
+      ? "맞춤 빌더로 기술·장비·코인·단계를 바꾼 감독모드 원정은 순위에 등록되지 않습니다. ‘AI 감독모드 · 1단계부터’처럼 아무것도 없는 1단계에서 시작한 원정만 등록할 수 있습니다."
+      : "단계 선택이나 비밀 진입으로 시작한 원정은 순위에 등록되지 않습니다. 1단계부터 시작한 일반 원정만 등록할 수 있습니다."}</p>
       : record.clearedStages === 0 ? <p className="ms-expedition-note">1단계를 성공해야 순위에 등록할 수 있습니다.</p>
       : <>
         <div className="ms-daily-entry ms-expedition-entry">
           <label><span>기록 이름</span><input value={displayName} maxLength={12} onChange={(event) => setDisplayName(event.target.value)} aria-label="원정 순위 기록 이름" /></label>
           <button type="button" onClick={register} disabled={!normalizedName || submitting || registeredName === normalizedName}>
-            {submitting ? "등록 중" : registeredName === null ? "순위 등록" : registeredName === normalizedName ? "등록 완료" : "이름 바꿔 등록"}
+            {submitting ? "등록 중" : registeredName === null ? (supervised ? "감독 기록 등록" : "순위 등록") : registeredName === normalizedName ? "등록 완료" : "이름 바꿔 등록"}
           </button>
         </div>
         {weekRank && allTimeRank && <p className="ms-expedition-result" role="status">
-          이번 주 {mudflatExpeditionRankLabel(weekRank.rank, result?.week?.players)} · 역대 {mudflatExpeditionRankLabel(allTimeRank.rank, result?.allTime?.players)}
+          이번 주 {mudflatExpeditionRankLabel(weekRank.rank, result?.week?.entries)} · 역대 {mudflatExpeditionRankLabel(allTimeRank.rank, result?.allTime?.entries)}
           {!result?.improved?.week && <small>이번 주에 더 좋은 기록이 있어 그 기록이 유지됩니다.</small>}
           {result?.improved?.week && !result?.improved?.allTime && <small>역대 기록은 이전 원정이 더 좋아 그대로 유지됩니다.</small>}
         </p>}

@@ -74,6 +74,22 @@ export function mudflatExpeditionRecord(campaign, runtime) {
   };
 }
 
+/**
+ * 개발 도구 감독모드 원정이 "아무것도 없는 1단계"에서 시작했는지. 맞춤 빌더로 기술·장비·코인·레벨·해금 집계를
+ * 바꿨거나 2단계 이상에서 시작했으면 false. base는 createCampaign(..., "normal", 1)의 결과다.
+ */
+export function mudflatIsFreshExpeditionStart(campaign, base) {
+  if (!campaign || !base || campaign.mode !== "normal" || campaign.stage !== 1) return false;
+  if (campaign.coins !== base.coins || campaign.level !== base.level || (campaign.xp ?? 0) !== (base.xp ?? 0)) return false;
+  const levelKeys = new Set([...Object.keys(campaign.levels ?? {}), ...Object.keys(base.levels ?? {})]);
+  for (const key of levelKeys) if ((campaign.levels?.[key] ?? 0) !== (base.levels?.[key] ?? 0)) return false;
+  if ((campaign.activeSkills ?? []).length > 0) return false;
+  if (Object.values(campaign.equipment ?? {}).some((level) => Number(level) > 0)) return false;
+  if (campaign.maxHp !== base.maxHp || campaign.hp !== campaign.maxHp) return false;
+  if ((campaign.gemsCollected ?? 0) > 0 || (campaign.digsCompleted ?? 0) > 0 || (campaign.lateRockFlips ?? 0) > 0) return false;
+  return !["hitByCrab", "hitByShrimp", "hitByRock", "hitByTide", "hitByMosquito", "hitByPufferfish"].some((key) => campaign[key] === true);
+}
+
 /** 순위 정렬: 성공 단계 → 점수 → 채집 수. 같으면 먼저 남긴 기록이 앞선다. */
 export function mudflatExpeditionRecordIsBetter(current, candidate) {
   if (!current) return true;
@@ -89,7 +105,8 @@ function integerInRange(value, minimum, maximum) {
 
 /**
  * 서버가 받는 기록 검증. 성공 단계에 비해 점수·채집 수가 지나치게 크면 거절한다.
- * @returns {{ record: { clearedStages: number, score: number, caught: number, level: number, skills: { id: string, level: number }[], rescues: number } } | { error: string }}
+ * supervised는 AI 감독모드 원정 기록(순위에 따로 표시하고, 사람이 직접 한 기록과 슬롯을 나눈다).
+ * @returns {{ record: { clearedStages: number, score: number, caught: number, level: number, skills: { id: string, level: number }[], rescues: number, supervised: boolean } } | { error: string }}
  */
 export function validateMudflatExpeditionRecord(payload) {
   const clearedStages = integerInRange(payload?.clearedStages, 1, MUDFLAT_EXPEDITION_MAX_STAGES);
@@ -100,7 +117,7 @@ export function validateMudflatExpeditionRecord(payload) {
   const rescues = integerInRange(payload.rescues ?? 0, 0, MUDFLAT_EXPEDITION_MAX_RESCUES);
   const skills = normalizeMudflatExpeditionSkills(payload.skills);
   if (score === null || caught === null || level === null || rescues === null || skills === null) return { error: "기록 수치가 허용 범위를 벗어났습니다." };
-  return { record: { clearedStages, score, caught, level, skills, rescues } };
+  return { record: { clearedStages, score, caught, level, skills, rescues, supervised: payload.supervised === true } };
 }
 
 /** 저장된 기술 JSON을 다시 읽는다. 깨진 값은 빈 목록. */

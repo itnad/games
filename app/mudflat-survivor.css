@@ -318,3 +318,6 @@
 .ms-expedition-result{margin:10px 0 0!important;padding:9px 11px;display:grid;gap:3px;border-radius:12px;color:#3f2e21!important;background:#ffd887;font-size:13px!important;font-weight:900;line-height:1.4!important}
 .ms-expedition-result small{font-size:11px;font-weight:700}
 @media (max-width:420px){.ms-expedition-record-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+/* AI 감독모드 기록은 사람이 직접 한 기록과 구분해 보라 계열로 표시한다. */
+.ms-expedition-list li>span small.is-supervised{color:#6b4f8f}
+.ms-expedition-own.is-supervised{background:#4a3d63}

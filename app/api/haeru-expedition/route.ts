@@ -55,27 +55,33 @@ async function readRank(period: string, record: Row) {
   return Number(row?.ahead ?? 0) + 1;
 }
 
-async function readPlayers(period: string) {
+// 기록 수(직접 플레이와 감독모드 기록을 각각 센다).
+async function readEntryCount(period: string) {
   const [row] = await getDb().select({ total: count() }).from(mudflatExpeditionResults).where(eq(mudflatExpeditionResults.period, period));
   return Number(row?.total ?? 0);
 }
 
-async function readParticipant(period: string, participantId: string | null) {
+// 참가자의 기록은 직접 플레이(supervised=false)와 AI 감독모드(supervised=true)가 기간마다 따로 한 행씩이다.
+async function readParticipant(period: string, participantId: string | null, supervised: boolean) {
   if (!validMudflatDailyParticipantId(participantId)) return null;
   return (await getDb()
     .select()
     .from(mudflatExpeditionResults)
-    .where(and(eq(mudflatExpeditionResults.period, period), eq(mudflatExpeditionResults.participantId, participantId as string)))
+    .where(and(eq(mudflatExpeditionResults.period, period), eq(mudflatExpeditionResults.participantId, participantId as string), eq(mudflatExpeditionResults.supervised, supervised)))
     .limit(1))[0] ?? null;
 }
 
+async function rankedParticipant(period: string, row: Row | null) {
+  return row ? { ...publicEntry(row), rank: await readRank(period, row) } : null;
+}
+
 async function readBoard(period: string, participantId: string | null, withLeaderboard: boolean) {
-  const participant = await readParticipant(period, participantId);
   return {
     period,
-    players: await readPlayers(period),
+    entries: await readEntryCount(period),
     leaderboard: withLeaderboard ? (await readRanking(period)).map((row, index) => ({ ...publicEntry(row), rank: index + 1 })) : [],
-    participant: participant ? { ...publicEntry(participant), rank: await readRank(period, participant) } : null,
+    participant: await rankedParticipant(period, await readParticipant(period, participantId, false)),
+    participantSupervised: await rankedParticipant(period, await readParticipant(period, participantId, true)),
   };
 }
 
@@ -93,17 +99,17 @@ export async function GET(request: Request) {
 }
 
 // 한 기간에 기록을 반영한다. 더 좋으면 기록 전체를 바꾸고, 아니면 이름만 새로 확정한 이름으로 바꾼다.
-async function submitToPeriod(period: string, participantId: string, displayName: string, record: { clearedStages: number; score: number; caught: number; level: number; skills: { id: string; level: number }[]; rescues: number }) {
+async function submitToPeriod(period: string, participantId: string, displayName: string, record: { clearedStages: number; score: number; caught: number; level: number; skills: { id: string; level: number }[]; rescues: number; supervised: boolean }) {
   const db = getDb();
   const values = { ...record, displayName, skills: JSON.stringify(record.skills) };
-  const existing = await readParticipant(period, participantId);
+  const existing = await readParticipant(period, participantId, record.supervised);
   if (!existing) {
     const inserted = await db.insert(mudflatExpeditionResults).values({ period, participantId, ...values })
-      .onConflictDoNothing({ target: [mudflatExpeditionResults.period, mudflatExpeditionResults.participantId] })
+      .onConflictDoNothing({ target: [mudflatExpeditionResults.period, mudflatExpeditionResults.participantId, mudflatExpeditionResults.supervised] })
       .returning({ id: mudflatExpeditionResults.id });
     if (inserted.length > 0) return true;
   }
-  const current = existing ?? await readParticipant(period, participantId);
+  const current = existing ?? await readParticipant(period, participantId, record.supervised);
   if (current && mudflatExpeditionRecordIsBetter(current, record)) {
     await db.update(mudflatExpeditionResults).set(values).where(eq(mudflatExpeditionResults.id, current.id));
     return true;

@@ -4,12 +4,14 @@ import {
   MUDFLAT_EXPEDITION_SCORE_PER_STAGE,
   mudflatExpeditionRecord,
   mudflatExpeditionRecordIsBetter,
+  mudflatIsFreshExpeditionStart,
   mudflatKstWeekStart,
   mudflatWeekRangeLabel,
   normalizeMudflatExpeditionSkills,
   parseMudflatExpeditionSkills,
   validateMudflatExpeditionRecord,
 } from "../app/mudflat-expedition-ranking.js";
+import { createMudflatDevBuild, mudflatDevBuildCampaign } from "../app/mudflat-dev-build.js";
 
 test("weekly expedition ranking starts on Monday in KST", () => {
   assert.equal(mudflatKstWeekStart(Date.parse("2026-12-03T03:00:00Z")), "2026-11-30"); // 목요일
@@ -53,7 +55,9 @@ test("skill sets accept up to six distinct selectable skills within their max le
 
 test("the server rejects records that are impossible for the cleared stages", () => {
   const valid = { clearedStages: 3, score: 30000, caught: 400, level: 20, skills: [{ id: "net", level: 2 }] };
-  assert.deepEqual(validateMudflatExpeditionRecord(valid), { record: { ...valid, rescues: 0 } });
+  assert.deepEqual(validateMudflatExpeditionRecord(valid), { record: { ...valid, rescues: 0, supervised: false } });
+  assert.equal(validateMudflatExpeditionRecord({ ...valid, supervised: true }).record.supervised, true);
+  assert.equal(validateMudflatExpeditionRecord({ ...valid, supervised: "yes" }).record.supervised, false);
   assert.match(validateMudflatExpeditionRecord({ ...valid, clearedStages: 0 }).error, /1단계 이상/);
   assert.ok("error" in validateMudflatExpeditionRecord({ ...valid, score: 3 * MUDFLAT_EXPEDITION_SCORE_PER_STAGE + 1 }));
   assert.ok("error" in validateMudflatExpeditionRecord({ ...valid, caught: 3 * 600 + 1 }));
@@ -61,4 +65,35 @@ test("the server rejects records that are impossible for the cleared stages", ()
   assert.ok("error" in validateMudflatExpeditionRecord({ ...valid, score: 1.5 }));
   assert.ok("error" in validateMudflatExpeditionRecord({ ...valid, skills: [{ id: "digging", level: 1 }] }));
   assert.ok("error" in validateMudflatExpeditionRecord({ ...valid, rescues: -1 }));
+});
+
+// createCampaign("beginner", "normal", 1)과 같은 값(모델은 TypeScript라 테스트에서 그대로 적는다).
+const FRESH_NORMAL = {
+  version: 1, mode: "normal", characterId: "beginner", stage: 1, coins: 0, hp: 100, maxHp: 100, baseMaxHp: 100,
+  level: 1, xp: 0, nextXp: 10, levels: { tongs: 1, harpoon: 0, net: 0, boots: 0, basket: 0, snack: 0, rocker: 0, digging: 1 }, activeSkills: [],
+  equipment: { headlamp: 0, cooler: 0, vest: 0, gloves: 0, waders: 0 }, inventory: {}, lastHaul: {}, lastSaleValue: 0, totalScore: 0,
+  lastBossCaught: false, gemsCollected: 0, digsCompleted: 0, lateRockFlips: 0,
+  hitByCrab: false, hitByShrimp: false, hitByRock: false, hitByTide: false, hitByMosquito: false, hitByPufferfish: false,
+};
+
+test("supervisor runs count only from an untouched stage-1 start", () => {
+  assert.equal(mudflatIsFreshExpeditionStart({ ...FRESH_NORMAL }, FRESH_NORMAL), true, "AI 감독모드 · 1단계부터 프리셋");
+  const defaultBuild = createMudflatDevBuild("normal");
+  assert.equal(mudflatIsFreshExpeditionStart(mudflatDevBuildCampaign(defaultBuild, FRESH_NORMAL), FRESH_NORMAL), false, "빌더 기본값은 코인 1000");
+  const freshBuild = { ...defaultBuild, coins: 0 };
+  assert.equal(mudflatIsFreshExpeditionStart(mudflatDevBuildCampaign(freshBuild, FRESH_NORMAL), FRESH_NORMAL), true, "빌더도 코인 0·기본 상태면 같은 기회");
+  const changed = [
+    { ...freshBuild, stage: 2 },
+    { ...freshBuild, level: 3 },
+    { ...freshBuild, levels: { ...freshBuild.levels, fireball: 1 } },
+    { ...freshBuild, levels: { ...freshBuild.levels, tongs: 2 } },
+    { ...freshBuild, equipment: { ...freshBuild.equipment, headlamp: 1 } },
+    { ...freshBuild, mosquitoRepellent: true },
+    { ...freshBuild, hpPercent: 50 },
+    { ...freshBuild, gemsCollected: 10 },
+    { ...freshBuild, hitByCrab: true },
+  ];
+  for (const build of changed) assert.equal(mudflatIsFreshExpeditionStart(mudflatDevBuildCampaign(build, FRESH_NORMAL), FRESH_NORMAL), false, JSON.stringify(build).slice(0, 80));
+  assert.equal(mudflatIsFreshExpeditionStart({ ...FRESH_NORMAL, mode: "kids" }, FRESH_NORMAL), false);
+  assert.equal(mudflatIsFreshExpeditionStart(null, FRESH_NORMAL), false);
 });
