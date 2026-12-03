@@ -190,6 +190,7 @@ import {
   MUDFLAT_ROCK_LIFT_UNLOCK_FLIPS,
   mudflatSkillUnlocked,
   mudflatSkillUnlockProgress,
+  mudflatSkillUnlockChecklist,
   MUDFLAT_GUARD_BASKET_UNLOCK_GEMS,
   mudflatNormalizeActiveSkills,
   mudflatActiveLevels,
@@ -1462,6 +1463,9 @@ test("uses an invisible relative-drag joystick for Mudflat Survivor", async () =
   assert.equal(mudflatSkillUnlocked(flameBurst, mudflatAdvancedSkillUnlocks(sixSelectable, { hitByCrab: true, hitByShrimp: true })), false);
   assert.deepEqual(mudflatSkillUnlockProgress(fireball, { harpoon: 1, net: 1 }, { hitByCrab: false }), { unlocked: false, current: 2, target: 6, label: "Lv.1 이상 선택 기술 2 / 6 · 게에게 피격 ×" });
   assert.deepEqual(mudflatSkillUnlockProgress(flameBurst, fiveLevel2, { hitByShrimp: true }), { unlocked: true, current: 5, target: 5, label: "Lv.2 이상 선택 기술 5 / 5 · 새우에게 피격 ○" });
+  // 정비 화면 잠긴 카드 앞면은 짧은 요약과 진행 막대(ratio), 뒤집은 뒷면은 조건을 한 줄씩(충족 여부 포함) 보여 준다.
+  assert.deepEqual(mudflatSkillUnlockChecklist(fireball, { harpoon: 1, net: 1, rocker: 1, boots: 1 }, { hitByCrab: true }), { unlocked: false, summary: "조건 1 / 2", ratio: (4 / 6 + 1) / 2, conditions: [{ label: "Lv.1+ 선택 기술 4 / 6", done: false }, { label: "게에게 피격", done: true }] });
+  assert.deepEqual(mudflatSkillUnlockChecklist(flameBurst, fiveLevel2, { hitByShrimp: true }), { unlocked: true, summary: "조건 2 / 2", ratio: 1, conditions: [{ label: "Lv.2+ 선택 기술 5 / 5", done: true }, { label: "새우에게 피격", done: true }] });
   assert.equal(mudflatHitFamily({ family: "crab", type: "small-crab" }), "crab");
   assert.equal(mudflatHitFamily({ family: "crab", type: "king-crab" }), "crab");
   assert.equal(mudflatHitFamily({ family: "seafood", type: "shrimp" }), "shrimp");
@@ -1475,12 +1479,12 @@ test("uses an invisible relative-drag joystick for Mudflat Survivor", async () =
   assert.deepEqual(mudflatUpgradeChoices(4, fireOnlyLeft, "normal", Math.random, fireStats).map((choice) => choice.id).sort(), ["fireball", "flame-burst"]);
   assert.deepEqual(mudflatUpgradeChoices(4, fireOnlyLeft, "normal", Math.random, { ...fireStats, hitByShrimp: false }).map((choice) => choice.id), ["fireball"]);
   assert.deepEqual(mudflatUpgradeChoices(4, fireOnlyLeft, "normal", Math.random, { ...fireStats, hitByCrab: false, hitByShrimp: false }), []);
-  // 파이어볼 수치: 1초 주기, 발수 1~6, 간격 0·0.4·0.2·0.1·0.1·0.1초, 피해 10~60, 속도 240·사거리 260·명중 반경 40·흔들림 14px.
+  // 파이어볼 수치: 0.8초 주기(레벨 무관), 발수 1~6, 간격 0·0.4·0.2·0.1·0.1·0.1초, 피해 10~60, 속도 240·사거리 260·명중 반경 40·흔들림 14px.
   assert.deepEqual(mudflatFireballStats(0), { interval: Infinity, shots: 0, spacing: 0, damage: 0, speed: 0, range: 0, splash: 0, wobble: 0, wobblePeriod: 1, sectorHalfAngle: 0 });
   assert.deepEqual([1, 2, 3, 4, 5, 6].map((level) => mudflatFireballStats(level).shots), [1, 2, 3, 4, 5, 6]);
   assert.deepEqual([1, 2, 3, 4, 5, 6].map((level) => mudflatFireballStats(level).spacing), [0, .4, .2, .1, .1, .1]);
   assert.deepEqual([1, 2, 3, 4, 5, 6].map((level) => mudflatFireballStats(level).damage), [10, 20, 30, 40, 50, 60]);
-  assert.deepEqual(mudflatFireballStats(3), { interval: 1, shots: 3, spacing: .2, damage: 30, speed: 240, range: 260, splash: 40, wobble: 14, wobblePeriod: .35, sectorHalfAngle: Math.PI / 4 });
+  assert.deepEqual(mudflatFireballStats(3), { interval: .8, shots: 3, spacing: .2, damage: 30, speed: 240, range: 260, splash: 40, wobble: 14, wobblePeriod: .35, sectorHalfAngle: Math.PI / 4 });
   assert.ok([1, 2, 3, 4, 5, 6].every((level) => { const stats = mudflatFireballStats(level); return (stats.shots - 1) * stats.spacing < stats.interval; }), "한 묶음은 다음 주기 전에 다 쏜다");
   // 화염 방사 수치: 5초 주기, 4·5·6·7·8·8방향, 피해 100(Lv.6 150), 길이 340·폭 68, 0.7초 뻗고 1초 유지, 발동 확인 반경 340.
   assert.deepEqual(mudflatFlameBurstStats(0), { interval: Infinity, rays: 0, damage: 0, length: 0, width: 0, sweepSeconds: 0, holdSeconds: 0, checkRadius: 0 });
@@ -1586,12 +1590,12 @@ test("uses an invisible relative-drag joystick for Mudflat Survivor", async () =
   assert.deepEqual(mudflatUpgradeChoices(4, lightningOnlyLeft, "normal", Math.random, { ...lightningStats, hitByMosquito: false, hitByPufferfish: false }), []);
   // 번개 체인 수치: 4·3.5·3·3·2.5·2.5초 주기, 피해 40~90, 최대 2~8마리, 번짐 90~130px, 번질 때 감소 20·20·15·15·10·5%, 발동 확인 반경 220.
   assert.deepEqual(mudflatChainLightningStats(0), { interval: Infinity, damage: 0, chain: 0, jump: 0, decay: 0, checkRadius: 0, flashSeconds: .25 });
-  assert.deepEqual([1, 2, 3, 4, 5, 6].map((level) => mudflatChainLightningStats(level).interval), [4, 3.5, 3, 3, 2.5, 2.5]);
+  assert.deepEqual([1, 2, 3, 4, 5, 6].map((level) => mudflatChainLightningStats(level).interval), [2.5, 2, 1.6, 1.3, 1.1, 1]);
   assert.deepEqual([1, 2, 3, 4, 5, 6].map((level) => mudflatChainLightningStats(level).damage), [40, 50, 60, 70, 80, 90]);
   assert.deepEqual([1, 2, 3, 4, 5, 6].map((level) => mudflatChainLightningStats(level).chain), [2, 3, 4, 5, 6, 8]);
   assert.deepEqual([1, 2, 3, 4, 5, 6].map((level) => mudflatChainLightningStats(level).jump), [90, 95, 100, 110, 120, 130]);
   assert.deepEqual([1, 2, 3, 4, 5, 6].map((level) => mudflatChainLightningStats(level).decay), [.2, .2, .15, .15, .1, .05]);
-  assert.deepEqual(mudflatChainLightningStats(6), { interval: 2.5, damage: 90, chain: 8, jump: 130, decay: .05, checkRadius: 220, flashSeconds: .25 });
+  assert.deepEqual(mudflatChainLightningStats(6), { interval: 1, damage: 90, chain: 8, jump: 130, decay: .05, checkRadius: 220, flashSeconds: .25 });
   // 낙뢰 수치: 8·7·7·6·6·5초 주기, 피해 100~200, 주변 반경 50px 50·50·50·60·60·60%, Lv.5 2연타·Lv.6 3연타(0.1초 간격), 예고 0.4초.
   assert.deepEqual(mudflatThunderboltStats(0), { interval: Infinity, damage: 0, splash: 0, splashRatio: 0, strikes: 0, strikeGap: .1, warnSeconds: .4, boltSeconds: .3 });
   assert.deepEqual([1, 2, 3, 4, 5, 6].map((level) => mudflatThunderboltStats(level).interval), [8, 7, 7, 6, 6, 5]);
@@ -1713,6 +1717,9 @@ test("uses an invisible relative-drag joystick for Mudflat Survivor", async () =
   assert.equal(mudflatSkillUnlocked(rockLift, mudflatAdvancedSkillUnlocks({ rocker: 1 }, { lateRockFlips: 4 })), true);
   assert.deepEqual(mudflatSkillUnlockProgress(rockLift, { harpoon: 1, net: 2 }, { lateRockFlips: 1 }), { unlocked: false, current: 1, target: 3, label: "5단계 이후 돌 뒤집기 1 / 3" });
   assert.deepEqual(mudflatSkillUnlockProgress(rockLift, {}, { lateRockFlips: 9 }), { unlocked: true, current: 3, target: 3, label: "5단계 이후 돌 뒤집기 3 / 3" });
+  assert.deepEqual(mudflatSkillUnlockChecklist(rockLift, {}, { lateRockFlips: 1 }), { unlocked: false, summary: "1 / 3", ratio: 1 / 3, conditions: [{ label: "5단계+ 돌 뒤집기 1 / 3", done: false }] });
+  assert.deepEqual(mudflatSkillUnlockChecklist(smash, { tongs: 3, digging: 4 }, {}), { unlocked: false, summary: "2 / 4", ratio: .5, conditions: [{ label: "Lv.3+ 기술 2 / 4", done: false }] });
+  assert.deepEqual(mudflatSkillUnlockChecklist({ id: "tongs" }, {}, {}), { unlocked: true, summary: "", ratio: 1, conditions: [] }, "일반 기술은 조건이 없다");
   const fiveSkillsMaxed = { tongs: 6, digging: 6, harpoon: 6, net: 6, rocker: 6, boots: 6, basket: 6, snack: 6, electric: 6, "cast-net": 6, "guard-basket": 6, "hoe-bot": 6, smash: 6, fireball: 6, "flame-burst": 6, "frost-trail": 6, "frost-wave": 6, "chain-lightning": 6, thunderbolt: 6 };
   assert.deepEqual(mudflatUpgradeChoices(4, fiveSkillsMaxed, "normal", Math.random, { lateRockFlips: 3 }).map((choice) => choice.id), ["rock-lift"]);
   assert.deepEqual(mudflatUpgradeChoices(4, fiveSkillsMaxed, "normal", Math.random, { lateRockFlips: 2 }), []);
@@ -2424,7 +2431,7 @@ test("uses an invisible relative-drag joystick for Mudflat Survivor", async () =
   assert.match(source, /mudflatSkillUnlockProgress\(skill, campaign\.levels, campaign\)/);
   assert.match(source, /mudflatUpgradeChoices\(runtime\.level, runtime\.skillInventory, runtime\.mode, Math\.random, runtime\)/);
   assert.equal((source.match(/mudflatUpgradeChoices\(runtime\.level, runtime\.skillInventory, runtime\.mode, Math\.random, runtime\)/g) ?? []).length, 2, "레벨업과 새로고침 둘 다 런타임의 모든 해금 집계를 넘긴다");
-  assert.match(styles, /\.ms-camp-skill-levels span\.is-locked\{/);
+  assert.match(styles, /\.ms-camp-skill-levels button\.is-locked\{/);
   // 뻘권: 48px 안 가장 가까운 해산물 쪽으로 통로 타격, 생물마다 플레이어에서 멀어지는 방향으로 넉백, 몸은 제자리(걸음·몸통 변환 없음),
   // 넉백 중 자기 이동·접촉 생략, 바위 충돌 추가 피해, Lv.5+ 연쇄 50%, 대왕 박하지 넉백 절반, 그물에 잡힌 생물 제외. 진동·흔들림 없음.
   assert.match(source, /if \(gap <= smash\.triggerRange && gap < nearestDistance\) \{ nearest = creature; nearestDistance = gap; \}/);
@@ -2659,6 +2666,51 @@ test("uses an invisible relative-drag joystick for Mudflat Survivor", async () =
   assert.deepEqual(registerDevEntryTap([1000, 1300, 1600], 5000), { taps: [5000], triggered: false }, "한참 뒤 터치는 처음부터 다시 센다");
   assert.deepEqual(registerDevEntryTap(undefined, 10), { taps: [10], triggered: false });
   assert.match(styles, /\.ms-hero-crab\{position:absolute/);
+  // 정비 화면 잠긴 기술 카드는 다른 카드와 같은 높이를 지킨다. 앞면에는 짧은 요약(N / M, 조건 N / 2)과 진행 막대만 두고,
+  // 누르면 카드가 그 자리에서 뒤집혀(한 번에 한 장, 다시 누르면 접힘) 뒷면에 조건을 한 줄씩 ✓/• 표시와 함께 채운다.
+  assert.match(source, /const checklist = mudflatSkillUnlockChecklist\(skill, campaign\.levels, campaign\);/);
+  assert.match(source, /aria-expanded=\{flipped\}/);
+  assert.match(source, /onClick=\{\(\) => setFlippedLockedSkill\(\(current\) => current === skill\.id \? null : skill\.id\)\}/);
+  assert.match(source, /"--ms-lock-progress": `\$\{Math\.round\(checklist\.ratio \* 100\)\}%`/);
+  assert.match(source, /<small className="ms-lock-summary">\{checklist\.summary\.replace\(/);
+  assert.match(source, /<span className="ms-lock-back" aria-hidden="true"><b>\{label\} 해금 조건<\/b>\{checklist\.conditions\.map\(/);
+  assert.match(styles, /\.ms-camp-skill-levels button\.is-locked\{[^}]*transform-style:preserve-3d;transition:transform \.42s ease/);
+  assert.match(styles, /\.ms-camp-skill-levels button\.is-locked\.is-flipped\{transform:perspective\(600px\) rotateY\(180deg\)\}/);
+  assert.match(styles, /\.ms-camp-skill-levels button\.is-locked>\*\{backface-visibility:hidden\}/);
+  assert.match(styles, /\.ms-camp-skill-levels \.ms-lock-back\{position:absolute;inset:-1px;[^}]*transform:rotateY\(180deg\);backface-visibility:hidden\}/);
+  assert.match(styles, /\.ms-camp-skill-levels \.ms-lock-bar\{[^}]*background:linear-gradient\(90deg,#2f897e var\(--ms-lock-progress,0%\),#e7d8c4 0\)\}/);
+  assert.doesNotMatch(styles, /button\.is-locked\{[^}]*opacity/, "반투명은 3D 뒤집기를 평면으로 눌러 뒷면이 비친다");
+  // 기술 카드는 문구 길이(기본·활성·잠김 꼬리표, 잠김 진행 문구 두 줄)와 상관없이 모두 같은 높이다: 모든 줄을 가장 높은 줄에
+  // 맞추고(grid-auto-rows:1fr), 꼬리표 자리를 모든 카드에 비워 두어 아이콘과 이름이 같은 높이에 놓인다. 일시정지 화면도 같다.
+  assert.match(styles, /\.ms-camp-skill-levels>div\{display:grid;[^}]*grid-auto-rows:1fr;/);
+  assert.match(styles, /\.ms-camp-skill-levels :is\(span,button\)\{min-width:0;padding:27px 9px 8px;[^}]*align-content:start;/);
+  assert.match(styles, /\.ms-pause-skills>div\{display:grid;[^}]*grid-auto-rows:1fr;/);
+  assert.match(styles, /\.ms-pause-skills span\{min-width:0;padding:27px 8px 7px;[^}]*align-content:start;/);
+  // 기술 스탯표(/haeru-dev)와 게임이 같은 공식을 쓰도록 뜰채·쓸어담기·장화 수치는 엔진 도우미로만 계산한다.
+  assert.match(source, /damage: mudflatNetThrowStats\(netLevel\)\.damage \* toolPower,/);
+  assert.match(source, /runtime\.netClock = mudflatNetThrowStats\(netLevel\)\.interval;/);
+  assert.equal((source.match(/mudflatPickupRadius\(runtime\.levels\.basket \?\? 0, runtime\.equipment\.cooler \?\? 0\)/g) ?? []).length, 2);
+  assert.equal((source.match(/mudflatBootsSpeedMultiplier\(runtime\.levels\.boots \?\? 0\)/g) ?? []).length, 2);
+  assert.match(source, /const mudRelief = mudflatBootsMudRelief\(mudBootLevel\);/);
+  assert.doesNotMatch(source, /6 \+ netLevel \* 4|1\.5 - netLevel \* \.14|levels\.basket \?\? 0\) \* 24|levels\.boots \?\? 0\) \* \.09/);
+  const devToolsSource = await readFile(new URL("../app/mudflat-dev-tools.tsx", import.meta.url), "utf8");
+  assert.match(devToolsSource, /const SKILL_STAT_TABLE = mudflatSkillStatTable\(\);/);
+  assert.match(devToolsSource, /<section className="mudflat-dev-stats" aria-label="기술 스탯표">/);
+  assert.match(styles, /\.mudflat-dev-stat-scroll\{max-width:100%;overflow-x:auto;/);
+  // 보관한 기술은 레벨을 잃지 않는다. 화면도 활성 레벨(hud.levels)이 아니라 인벤토리 레벨(hud.inventoryLevels)로 보여 줘야
+  // 레벨업 선택지가 "Lv.0 → Lv.1"로 떠 초기화된 것처럼 보이지 않는다. 일시정지 화면에도 보관 기술이 `보관` 꼬리표로 남는다.
+  assert.match(source, /levels: \{ \.\.\.runtime\.levels \}, inventoryLevels: \{ \.\.\.runtime\.skillInventory \},/);
+  assert.match(source, /const owned = hud\.inventoryLevels\[item\.id\] \?\? 0; const stored = hud\.mode === "normal" && owned > 0 && !\(item\.id in hud\.levels\);/);
+  assert.match(source, /<em>Lv\.\{owned\} → Lv\.\{owned \+ 1\}<\/em>/);
+  assert.doesNotMatch(source, /Lv\.\{hud\.levels\[item\.id\] \?\? 0\} → /);
+  assert.match(source, /\{stored && <strong className="ms-choice-stored">보관 중 · 레벨 이어서 활성화<\/strong>\}/);
+  assert.match(source, /const level = hud\.inventoryLevels\[skill\.id\] \?\? hud\.levels\[skill\.id\] \?\? 0;\s*const isBasic[^\n]*\n\s*const isStored = hud\.mode === "normal" && !isBasic && !\(skill\.id in hud\.levels\);/);
+  assert.match(source, /\{isStored && <small className="ms-skill-kind">보관<\/small>\}/);
+  assert.match(styles, /\.ms-pause-skills span\.is-stored\{border-style:dashed;/);
+  // 감독 로그의 "이동 명령 중 정체"는 2초 창 대부분을 실제로 움직이라는 명령으로 보냈을 때만 남긴다(호미질을 마치고 막 출발한 순간은 제외).
+  assert.match(source, /displacement < 10 && supervisorMotionIdle < \.5/);
+  assert.match(source, /supervisorMotionClock \+= 2;\n\s*supervisorMotionIdle = 0;/);
+  assert.match(source, /\{condition\.label\.replace\(\/ \\\/ \/g, "\\u00a0\/\\u00a0"\)\}/);
   // 4연속 터치가 닿도록 게 그림은 포인터 이벤트를 받되, 커서·탭 하이라이트·선택·더블탭 확대로 숨은 진입을 드러내지 않는다.
   assert.match(styles, /\.ms-hero-crab\{[^}]*pointer-events:auto;cursor:default;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none;touch-action:manipulation\}/);
   assert.doesNotMatch(styles, /\.ms-hero-crab\{[^}]*pointer-events:none/);
@@ -4919,6 +4971,20 @@ test("offers one shared daily Mudflat ranking without overwriting ordinary exped
   assert.match(route, /lt\(mudflatDailyResults.score, candidate.score\)/);
   assert.match(route, /orderBy\(desc\(mudflatDailyResults.score\), desc\(mudflatDailyResults.caught\), asc\(mudflatDailyResults.elapsed\)/);
   assert.match(schema, /uniqueIndex\("mudflat_daily_results_date_participant_unique"\)/);
+  // 내 순위는 상위 20·100명 안에서 찾지 않고, 같은 정렬 기준으로 나보다 앞선 귀환 기록 수를 세어 정한다(몇 위든 정확).
+  assert.match(route, /async function readParticipantRank\(challengeDate: string, record: RankedRecord \| null\)/);
+  assert.match(route, /\.select\(\{ ahead: count\(\) \}\)/);
+  assert.match(route, /and\(eq\(mudflatDailyResults\.score, record\.score\), eq\(mudflatDailyResults\.caught, record\.caught\), eq\(mudflatDailyResults\.elapsed, record\.elapsed\), lt\(mudflatDailyResults\.id, record\.id\)\)/);
+  assert.equal((route.match(/rank: await readParticipantRank\(challenge\.date, participant\)/g) ?? []).length, 2, "GET과 POST 모두 같은 순위 계산");
+  assert.doesNotMatch(route, /readRanking\(challenge\.date, 100\)|leaderboard\.findIndex/);
+  // 어제의 갯벌: 전날 KST 조건, 귀환 인원, 상위 3명, 내 최종 순위. 참가자 ID는 응답에 싣지 않는다.
+  assert.match(route, /const previousChallenge = mudflatDailyChallengeForDate\(mudflatPreviousKstDate\(challenge\.date\)\);/);
+  assert.match(route, /leaderboard: \(await readRanking\(previousChallenge\.date, 3\)\)/);
+  assert.match(route, /const \{ participantId: _hidden, \.\.\.rest \} = entry;\s*return rest;/);
+  const dailyPanel = await readFile(new URL("../app/mudflat-daily-challenge-panel.tsx", import.meta.url), "utf8");
+  assert.match(dailyPanel, /<details className="ms-daily-ranking ms-daily-yesterday">/);
+  assert.match(dailyPanel, /mudflatDailyRankLabel\(payload\.participant\.rank, payload\.finishers\)/);
+  assert.match(dailyPanel, /mudflatDailyRankLabel\(result\.rank, result\.finishers\)/);
   assert.match(styles, /\.ms-daily-card/);
   assert.match(styles, /folded event banner/);
   assert.match(styles, /Mobile setup hierarchy/);

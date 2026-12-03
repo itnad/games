@@ -13,6 +13,7 @@ import {
   createMudflatSupervisorLog,
   serializeMudflatSupervisorLog,
 } from "../app/mudflat-supervisor-log.js";
+import { mudflatInWaterChannel } from "../app/mudflat-survivor-engine.js";
 
 function scene(overrides = {}) {
   return {
@@ -1051,6 +1052,45 @@ test("감독 AI는 귀환 시간이 빠듯하면 게 무리를 돌아가지 않�
   // 그래도 접촉 반경 안으로는 들어가지 않는다: 게가 길 한가운데 있으면 비켜 간다.
   const blocked = decideMudflatSupervisorMove(scene({ elapsed: 236, baseCampGuideShown: true, baseCamp: { x: -320, y: 0 }, creatures: [chaseCrab({ id: 372, x: -45, y: 0, speed: 0, movement: "wander" })], playerSpeed: 155 }));
   assert.ok(Math.abs(blocked.y) > .25, JSON.stringify(blocked));
+});
+
+// 실제 감독 로그(seed 322947630, 2단계): 출발점 옆 물골 앞에서 구멍을 두고 좌우로 왕복하다 "진전 없음"으로 포기했다.
+function walkToHole(start, hole, extra = {}) {
+  const risk = (point) => mudflatInWaterChannel(point.x, point.y, 2) ? .65 : 0;
+  const memory = createMudflatSupervisorMemory();
+  let player = { ...start };
+  let elapsed = 3;
+  const released = [];
+  for (let step = 0; step < 60; step += 1) {
+    const decision = decideMudflatSupervisorMove(scene({ stage: 2, elapsed, player, memory, playerSpeed: 155, terrainRisk: risk, clamHoles: [{ id: 1, ...hole }], ...extra }));
+    released.push(...(decision.released ?? []));
+    if (mudflatSupervisorCanDig(decision) && Math.hypot(player.x - hole.x, player.y - hole.y) <= 30) return { dug: true, elapsed, released };
+    const speed = 155 * (1 - Math.min(.6, risk(player) * .5));
+    player = { x: player.x + decision.x * speed * .16, y: player.y + decision.y * speed * .16 };
+    elapsed += .16;
+  }
+  return { dug: false, elapsed, released, player };
+}
+
+test("감독 AI는 물골 안이나 물골 건너편의 조개구멍까지 왕복하지 않고 걸어가 호미질한다", () => {
+  // 물골 한가운데 구멍(로그의 clam 3209)과 물골 건너편 구멍(clam 3208).
+  assert.ok(mudflatInWaterChannel(76, 2, 2) && !mudflatInWaterChannel(49, -139, 2) && !mudflatInWaterChannel(-12, -62, 2));
+  for (const [start, hole] of [[{ x: -9, y: -3 }, { x: 76, y: 2 }], [{ x: -12, y: -62 }, { x: 49, y: -139 }]]) {
+    const result = walkToHole(start, hole);
+    assert.ok(result.dug, `구멍 ${JSON.stringify(hole)}에 닿아 호미질해야 한다 ${JSON.stringify(result)}`);
+    assert.ok(result.elapsed < 3 + 2.5, `2.5초 안에 닿아야 한다 ${result.elapsed}`);
+    assert.deepEqual(result.released, []);
+  }
+});
+
+test("감독 AI는 비슷한 거리라면 물골 밖의 마른 구멍을 먼저 고른다", () => {
+  const decision = decideMudflatSupervisorMove(scene({
+    stage: 2, player: { x: -30, y: 0 }, playerSpeed: 155,
+    terrainRisk: (point) => mudflatInWaterChannel(point.x, point.y, 2) ? .65 : 0,
+    clamHoles: [{ id: 1, x: 40, y: 0 }, { id: 2, x: -30, y: 100 }],
+  }));
+  assert.equal(decision.targetKind, "clam");
+  assert.equal(decision.targetId, 2);
 });
 
 test("감독모드 로그는 초기 상태와 순번을 보존하며 최대 길이를 제한한다", () => {

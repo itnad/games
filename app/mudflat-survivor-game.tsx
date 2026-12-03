@@ -104,6 +104,10 @@ import {
   mudflatHeadlampDiscoveryRange,
   mudflatJoystickVector,
   mudflatNetStats,
+  mudflatNetThrowStats,
+  mudflatPickupRadius,
+  mudflatBootsSpeedMultiplier,
+  mudflatBootsMudRelief,
   mudflatMosquitoAppears,
   mudflatMosquitoRunEnabled,
   mudflatOpeningCreatureSpeedMultiplier,
@@ -184,6 +188,7 @@ import {
   MUDFLAT_SMASH_CHAIN_RATIO,
   MUDFLAT_ROCK_LIFT_SECONDS,
   MUDFLAT_ROCK_LIFT_FALL_SECONDS,
+  mudflatSkillUnlockChecklist,
   mudflatSkillUnlockProgress,
   MUDFLAT_GUARD_BASKET_UNLOCK_GEMS,
   mudflatActiveLevels,
@@ -287,7 +292,7 @@ type Runtime = {
 const DEATH_SEQUENCE_SECONDS = 2;
 const DEATH_FALL_SECONDS = 1;
 const DEATH_SLOW_MOTION = .25;
-type Hud = { mode: GameMode; stage: number; elapsed: number; hp: number; maxHp: number; level: number; xp: number; nextXp: number; xpCollecting?: boolean; tutorialActive?: boolean; mosquitoRepellent?: boolean; caught: number; catchCapacity: number; rocksFlipped: number; storedSkillCount: number; score: number; levels: CountMap; basket: CountMap; bossCaught: boolean; charges: Record<string, { fill: number; ready: boolean }> };
+type Hud = { mode: GameMode; stage: number; elapsed: number; hp: number; maxHp: number; level: number; xp: number; nextXp: number; xpCollecting?: boolean; tutorialActive?: boolean; mosquitoRepellent?: boolean; caught: number; catchCapacity: number; rocksFlipped: number; storedSkillCount: number; score: number; levels: CountMap; inventoryLevels: CountMap; basket: CountMap; bossCaught: boolean; charges: Record<string, { fill: number; ready: boolean }> };
 // HUD 기술 칩 충전 표시 대상: 주기 2초 이상인 선택 기술. 칩 배경이 아래에서 차오르고 준비되면 한 번 번쩍인다.
 // ready는 각 기술이 대상을 찾지 못했을 때 다시 확인하는 간격(그 안이면 "준비됨"으로 본다).
 const HUD_CHARGE_SKILLS: Array<[string, (runtime: Runtime) => { clock: number; interval: number; ready: number }]> = [
@@ -377,7 +382,7 @@ function applyClamHarvestReward(
   return stored;
 }
 
-const emptyHud: Hud = { mode: "kids", stage: 1, elapsed: 0, hp: 100, maxHp: 100, level: 1, xp: 0, nextXp: 8, caught: 0, catchCapacity: 500, rocksFlipped: 0, storedSkillCount: 0, score: 0, levels: {}, basket: {}, bossCaught: false, charges: {} };
+const emptyHud: Hud = { mode: "kids", stage: 1, elapsed: 0, hp: 100, maxHp: 100, level: 1, xp: 0, nextXp: 8, caught: 0, catchCapacity: 500, rocksFlipped: 0, storedSkillCount: 0, score: 0, inventoryLevels: {}, levels: {}, basket: {}, bossCaught: false, charges: {} };
 
 function MudflatBrand() {
   return <span className="brand-mark" aria-hidden="true"><i /><i /><i /><i /></span>;
@@ -2581,6 +2586,8 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
     keysRef.current.clear();
   }, []);
   const [campNotice, setCampNotice] = useState("잡아온 해산물을 판매하고 다음 출정을 준비하세요.");
+  // 정비 화면에서 뒤집어 해금 조건을 보고 있는 잠긴 기술 카드(한 번에 한 장).
+  const [flippedLockedSkill, setFlippedLockedSkill] = useState<string | null>(null);
 
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => {
@@ -2691,7 +2698,8 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
       storedSkillCount: runtime.mode === "normal" ? mudflatSelectableSkillIds(runtime.skillInventory).filter((id) => !runtime.activeSkills.includes(id)).length : 0,
       xpCollecting: runtime.xpCollectLife > 0, tutorialActive: firstMoveGuideActive(runtime), mosquitoRepellent: (runtime.equipment[MOSQUITO_REPELLENT_KEY] ?? 0) > 0,
       score: mudflatFinalScore({ catchScore: runtime.catchScore, caught: runtime.caught, elapsed: runtime.elapsed, bossCaught: runtime.bossCaught }),
-      levels: { ...runtime.levels }, basket: { ...runtime.basket }, bossCaught: runtime.bossCaught, charges: skillCharges(runtime),
+      // levels는 지금 작동하는 기술(기본 + 활성)만, inventoryLevels는 보관한 기술까지 포함한 기술 인벤토리 전체다.
+      levels: { ...runtime.levels }, inventoryLevels: { ...runtime.skillInventory }, basket: { ...runtime.basket }, bossCaught: runtime.bossCaught, charges: skillCharges(runtime),
     });
   }, []);
 
@@ -2820,7 +2828,7 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
   const submitDailyRecord = useCallback((result: MudflatDailyResult) => {
     setDailyResult({ ...result, submission: "submitting", message: "" });
     void submitMudflatDailyResult(result)
-      .then(({ participant, improved }) => setDailyResult((current) => current ? { ...current, submission: "saved", rank: participant.rank, recordImproved: improved, message: "" } : current))
+      .then(({ participant, improved, finishers }) => setDailyResult((current) => current ? { ...current, submission: "saved", rank: participant.rank, finishers, recordImproved: improved, message: "" } : current))
       .catch((error) => setDailyResult((current) => current ? { ...current, submission: "failed", message: error instanceof Error ? error.message : "기록을 등록하지 못했습니다." } : current));
   }, []);
 
@@ -2926,6 +2934,9 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
     let supervisorTelemetryClock = 0;
     let supervisorMotionClock = 2;
     let supervisorMotionPoint = { x: runtime.player.x, y: runtime.player.y };
+    // 이 2초 창에서 이동 명령 없이 서 있던 시간(호미질·바위 뒤집기). 서서 일하다 창 끝에 막 다음 목표로 출발했을 때를
+    // 정체로 잘못 기록하지 않는다.
+    let supervisorMotionIdle = 0;
     let mounted = true;
     const stageStats = mudflatStageStats(runtime.stage);
     const stageProfile = mudflatStageProfile(runtime.stage) as StageProfile;
@@ -3610,7 +3621,7 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
             rocks: runtime.rocks,
             fallingRocks: runtime.fallingRocks,
             clamHoles: runtime.clamHoles.filter((hole) => !runtime.hoeBots.some((unit) => unit.targetHoleId === hole.id)),
-            pickupRadius: 50 + (runtime.levels.basket ?? 0) * 24 + (runtime.equipment.cooler ?? 0) * 12,
+            pickupRadius: mudflatPickupRadius(runtime.levels.basket ?? 0, runtime.equipment.cooler ?? 0),
             rockerLevel: runtime.levels.rocker ?? 0,
             rockReach: mudflatTongStats(runtime.levels.tongs ?? 1).reach,
             // 일반 게는 지금 집게가 실제로 닿는 거리 구간에서 잡는다(집게가 없는 모드는 0: 예전 고정 거리).
@@ -3618,7 +3629,7 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
             tongRotationSpeed: mudflatTongStats(runtime.levels.tongs ?? 1).rotationSpeed,
             // 집게 끝이 지금 가리키는 방향(대왕 박하지 둘레를 집게 회전에 맞춰 돌 때 쓴다). 루미는 몸짓에 따라 달라 넘기지 않는다.
             tongAngle: characterId === "lumi" ? undefined : actionTime * mudflatTongStats(runtime.levels.tongs ?? 1).rotationSpeed,
-            playerSpeed: decisionState.playerSpeed > 0 ? decisionState.playerSpeed : runtime.player.speed * (1 + (runtime.levels.boots ?? 0) * .09),
+            playerSpeed: decisionState.playerSpeed > 0 ? decisionState.playerSpeed : runtime.player.speed * mudflatBootsSpeedMultiplier(runtime.levels.boots ?? 0),
             memory: decisionState.memory,
             activeRockId: runtime.rockFlipEffect?.rockId,
             lockedTargetKind: runtime.elapsed < decisionState.targetLockUntil ? decisionState.targetKind : null,
@@ -3717,7 +3728,7 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
       const incomingTideSlow = tideSurge > 0 && !inHill ? .8 : 1;
       const deepMud = deepMudStrengthAtPoint(runtime.player, runtime.stage);
       const mudBootLevel = Math.max(runtime.levels.boots ?? 0, runtime.equipment.waders ?? 0);
-      const mudRelief = Math.min(.72, Math.max(0, mudBootLevel) * .11);
+      const mudRelief = mudflatBootsMudRelief(mudBootLevel);
       runtime.deepMudLock = Math.max(0, runtime.deepMudLock - dt);
       if (deepMud.strength > 0) {
         runtime.deepMudGauge = Math.min(1, runtime.deepMudGauge + dt * deepMud.strength * Math.max(.16, DEEP_MUD_GAUGE_RISE - mudRelief * .26));
@@ -3737,7 +3748,7 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
       const rawTerrainSpeed = stageProfile.mudSlow * (inWaterChannel ? .68 : 1) * incomingTideSlow;
       const terrainSpeed = mudflatTerrainSpeedMultiplier(rawTerrainSpeed, runtime.equipment.waders ?? 0);
       const tide = mudflatTideStats(runtime.elapsed, runtime.player.maxHp);
-      const regularSpeed = runtime.player.speed * (1 + (runtime.levels.boots ?? 0) * .09) * terrainSpeed;
+      const regularSpeed = runtime.player.speed * mudflatBootsSpeedMultiplier(runtime.levels.boots ?? 0) * terrainSpeed;
       const speed = (tide.active ? runtime.player.speed * tide.speedMultiplier : regularSpeed) * deepMudSlow * stuckSlow;
       if (supervisorRef.current) supervisorDecisionRef.current.playerSpeed = speed;
       runtime.player.x += inputX * speed * dt; runtime.player.y += inputY * speed * dt;
@@ -4414,14 +4425,14 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
           const impactDistance = runtime.mode === "normal" ? Math.min(targetDistance, netStats.range) : targetDistance;
           runtime.netSlams.push({
             id: sequenceRef.current++, x: runtime.player.x + Math.cos(angle) * impactDistance, y: runtime.player.y + Math.sin(angle) * impactDistance, targetId: target.id,
-            damage: (6 + netLevel * 4) * toolPower,
+            damage: mudflatNetThrowStats(netLevel).damage * toolPower,
             radius: runtime.mode === "normal" ? netStats.radius : 30,
             headDepth: runtime.mode === "normal" ? netStats.headDepth : 20,
             range: runtime.mode === "normal" ? netStats.range : targetDistance,
             angle,
             area: runtime.mode === "normal", hit: false, life: .62, maxLife: .62,
           });
-          runtime.netClock = Math.max(.48, 1.5 - netLevel * .14);
+          runtime.netClock = mudflatNetThrowStats(netLevel).interval;
         }
         for (const netSlam of runtime.netSlams) {
           const trackedTarget = netTargets.find((item) => item.id === netSlam.targetId);
@@ -4457,7 +4468,7 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
         }
         runtime.netSlams = runtime.netSlams.filter((item) => item.life > 0);
 
-        // 파이어볼: 화면 안에 해산물이 있을 때만 1초마다 한 묶음을 쏜다. 방향은 저장 난수로 뽑고,
+        // 파이어볼: 화면 안에 해산물이 있을 때만 0.8초마다 한 묶음을 쏜다. 방향은 저장 난수로 뽑고,
         // 그 방향 ±45°·사거리 안에 해산물이 없으면 한 번 다시 뽑는다.
         const fireballLevel = runtime.levels.fireball ?? 0;
         if (runtime.mode === "normal" && fireballLevel > 0) {
@@ -4728,16 +4739,18 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
           supervisorTelemetryClock += 5;
         }
         supervisorMotionClock -= dt;
+        if (Math.hypot(supervisorDecisionRef.current.x, supervisorDecisionRef.current.y) <= .35) supervisorMotionIdle += dt;
         if (supervisorMotionClock <= 0) {
           const decisionState = supervisorDecisionRef.current;
           const displacement = Math.hypot(runtime.player.x - supervisorMotionPoint.x, runtime.player.y - supervisorMotionPoint.y);
-          if (Math.hypot(decisionState.x, decisionState.y) > .35 && displacement < 10
+          if (Math.hypot(decisionState.x, decisionState.y) > .35 && displacement < 10 && supervisorMotionIdle < .5
             && runtime.elapsed - decisionState.lastMovementWarningAt > 2) {
             decisionState.lastMovementWarningAt = runtime.elapsed;
             appendSupervisorEvent("movement-warning", `이동 명령 중 정체 · 2초 이동 ${Math.round(displacement)}px`, runtime);
           }
           supervisorMotionPoint = { x: runtime.player.x, y: runtime.player.y };
           supervisorMotionClock += 2;
+          supervisorMotionIdle = 0;
         }
       }
 
@@ -4767,7 +4780,7 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
         } else runtime.emptySeafoodDamageClock = 0;
       }
 
-      const pickupRadius = 50 + (runtime.levels.basket ?? 0) * 24 + (runtime.equipment.cooler ?? 0) * 12;
+      const pickupRadius = mudflatPickupRadius(runtime.levels.basket ?? 0, runtime.equipment.cooler ?? 0);
       runtime.xpCollectLife = Math.max(0, runtime.xpCollectLife - dt);
       // 소쿠리의 달인: 주기 흡입과 방어 충전. 캠프 안에서도 보석은 날아오므로 멈추지 않는다.
       const guardLevel = runtime.mode === "normal" ? (runtime.levels["guard-basket"] ?? 0) : 0;
@@ -5800,8 +5813,14 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
               return <span key={skill.id} className={`${level > 0 ? "is-learned" : "is-empty"}${isBasic ? " is-basic is-tagged" : ""}`} aria-label={`${label} ${isBasic ? "기본 기술 " : ""}레벨 ${level}`}><i>{skill.icon}</i><b>{label}</b>{isBasic && <small className="ms-skill-kind">기본</small>}<em>Lv.{level}</em></span>;
             })}{lockedUpgrades.map((skill) => {
               const progress = mudflatSkillUnlockProgress(skill, campaign.levels, campaign);
+              const checklist = mudflatSkillUnlockChecklist(skill, campaign.levels, campaign);
               const label = GENERAL_SKILL_LABELS[skill.id] ?? skill.name;
-              return <span key={skill.id} className="is-empty is-locked is-tagged" aria-label={`${label} 잠김 · ${progress.label}`}><i>{skill.icon}</i><b>{label}</b><small className="ms-skill-kind">잠김</small><em>{progress.label}</em></span>;
+              const flipped = flippedLockedSkill === skill.id;
+              // 앞면: 짧은 진행 표시와 진행 막대. 누르면 카드가 뒤집혀 뒷면에 조건을 한 줄씩 보여 준다(다른 카드를 누르면 그 카드로 바뀐다).
+              return <button type="button" key={skill.id} className={`is-empty is-locked is-tagged${flipped ? " is-flipped" : ""}`} aria-expanded={flipped} aria-label={`${label} 잠김 · ${progress.label} · 누르면 해금 조건 ${flipped ? "접기" : "보기"}`} onClick={() => setFlippedLockedSkill((current) => current === skill.id ? null : skill.id)} style={{ "--ms-lock-progress": `${Math.round(checklist.ratio * 100)}%` } as CSSProperties}>
+                <i>{skill.icon}</i><b>{label}</b><small className="ms-skill-kind">잠김</small><small className="ms-lock-summary">{checklist.summary.replace(/ \/ /g, "\u00a0/\u00a0")}</small><em aria-hidden="true">?</em><span className="ms-lock-bar" aria-hidden="true" />
+                <span className="ms-lock-back" aria-hidden="true"><b>{label} 해금 조건</b>{checklist.conditions.map((condition) => <span key={condition.label} className={condition.done ? "is-done" : undefined}><i>{condition.done ? "✓" : "•"}</i>{condition.label.replace(/ \/ /g, "\u00a0/\u00a0")}</span>)}</span>
+              </button>;
             })}</div>
           </div>
         </article>
@@ -5875,7 +5894,8 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
   const swapIncoming = swapIncomingId ? MUDFLAT_GENERAL_UPGRADES.find((skill) => skill.id === swapIncomingId) : undefined;
   const activeStageStats = mudflatStageStats(hud.stage);
   const pauseHazards = mudflatStageHazardNotes(activeStageProfile);
-  const learnedPauseSkills = (hud.mode === "normal" ? MUDFLAT_GENERAL_UPGRADES : MUDFLAT_UPGRADES).filter((skill) => (hud.levels[skill.id] ?? 0) > 0);
+  // 일시정지 화면은 보관한 기술도 레벨과 함께 보여 준다(보관해도 레벨은 그대로 남는다).
+  const learnedPauseSkills = (hud.mode === "normal" ? MUDFLAT_GENERAL_UPGRADES : MUDFLAT_UPGRADES).filter((skill) => (hud.inventoryLevels[skill.id] ?? hud.levels[skill.id] ?? 0) > 0);
   const pauseSkills = hud.mode === "normal"
     ? GENERAL_SKILL_ORDER.map((id) => learnedPauseSkills.find((skill) => skill.id === id)).filter((skill): skill is (typeof MUDFLAT_GENERAL_UPGRADES)[number] => Boolean(skill))
     : learnedPauseSkills;
@@ -5920,9 +5940,10 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
           <h3>채집기술</h3>
           <div>{pauseSkills.length > 0 ? pauseSkills.map((skill) => {
             const label = hud.mode === "normal" ? (GENERAL_SKILL_LABELS[skill.id] ?? skill.name) : skill.name;
-            const level = hud.levels[skill.id] ?? 0;
+            const level = hud.inventoryLevels[skill.id] ?? hud.levels[skill.id] ?? 0;
             const isBasic = hud.mode === "normal" && MUDFLAT_FIXED_GENERAL_SKILL_IDS.includes(skill.id);
-            return <span key={skill.id} className={isBasic ? "is-basic" : undefined} aria-label={`${label} ${isBasic ? "기본 기술 " : ""}레벨 ${level}`}><i>{skill.icon}</i><b>{label}</b>{isBasic && <small className="ms-skill-kind">기본</small>}<em>Lv.{level}</em></span>;
+            const isStored = hud.mode === "normal" && !isBasic && !(skill.id in hud.levels);
+            return <span key={skill.id} className={isBasic ? "is-basic" : isStored ? "is-stored" : undefined} aria-label={`${label} ${isBasic ? "기본 기술 " : isStored ? "보관 중 " : ""}레벨 ${level}`}><i>{skill.icon}</i><b>{label}</b>{isBasic && <small className="ms-skill-kind">기본</small>}{isStored && <small className="ms-skill-kind">보관</small>}<em>Lv.{level}</em></span>;
           }) : <p>아직 배운 기술이 없습니다.</p>}</div>
         </article>
       </div>
@@ -5934,5 +5955,5 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
       </div>
     </section></div>
   ) : null;
-  return <main className={`ms-shell ms-game${hud.mode === "kids" ? " ms-kids-game" : ""}${supervisorActive ? " ms-supervisor-game" : ""}`}><header className="ms-game-head"><button onClick={openExitDialog} aria-label="나가기 선택">←</button><div className="ms-hud-title"><small>STAGE {hud.stage} · {activeStageProfile.name}</small><b>{formatClock(hud.elapsed)}</b></div><div className="ms-hud-score"><small>SCORE</small><b>{hud.score.toLocaleString()}</b></div><button onClick={pause} aria-label="일시정지">Ⅱ</button></header><section className="ms-canvas-wrap"><canvas ref={canvasRef} onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerEnd} onPointerCancel={pointerEnd} onLostPointerCapture={pointerEnd} aria-label={supervisorActive ? "AI 감독모드로 자동 진행 중인 해루질럿 게임 화면" : "해루질럿 게임 화면. 아무 곳이나 누르고 드래그해 이동합니다."} /><div className="ms-hud-bars" data-xp-collecting={hud.xpCollecting || undefined}><div className="hp"><span>체력</span><i><b style={{ width: `${hpWidth}%` }} /></i><em>{Math.floor(hud.hp)} / {Math.floor(hud.maxHp)}</em></div><div className="xp"><span>LV.{hud.level}</span><i><b style={{ width: `${xpWidth}%` }} /></i><em>{hud.xp} / {hud.nextXp}</em></div>{activeObjectiveProgress && <div className="goal" data-complete={activeObjectiveProgress.complete || undefined} role="status" aria-label={`보조 목표 ${activeObjectiveProgress.label} · ${activeObjectiveProgress.text}`}><span>목표</span><i><b style={{ width: `${Math.round(activeObjectiveProgress.ratio * 100)}%` }} /></i><em>{activeObjectiveProgress.text}</em></div>}</div>{supervisorActive && <aside className="ms-supervisor-status" role="status" aria-live="polite"><small>AI SUPERVISOR · {supervisorClears}단계 완료</small><b>{supervisorIntent}</b><span>실제 피해 판정 · 레벨업 선택만 직접 진행</span><button type="button" onClick={copySupervisorLog}>{supervisorLogCopyStatus || "플레이 로그 복사"}</button></aside>}{hud.mode === "normal" && <div className="ms-base-tools" aria-label="기본 채집 도구">{fixedNormalSkills.map((skill) => <button type="button" key={skill.id} onClick={() => setSelectedSkillId(skill.id)}><i>{skill.icon}</i><span>{GENERAL_SKILL_LABELS[skill.id] ?? skill.name} <em>Lv.{hud.levels[skill.id] ?? 0}</em></span></button>)}</div>}<div className="ms-caught"><b>채집 {hud.caught}</b><span>(최대 {hud.catchCapacity})</span></div>{!supervisorActive && <div className="ms-touch-hint">아무 곳이나 누르고 드래그</div>}{hud.tutorialActive && <button type="button" className="ms-tutorial-skip" onClick={skipFirstMoveGuide}>튜토리얼 건너뛰기</button>}</section><section className={`ms-tools${hud.mode === "kids" ? " ms-kids-tools" : ""}`} aria-label="선택 기술">{hud.mode === "normal" ? <>{normalSkills.map((skill) => { const charge = hud.charges[skill.id]; return <button type="button" key={skill.id} className={charge ? (charge.ready ? "is-charging is-ready" : "is-charging") : undefined} style={charge ? { "--ms-charge": charge.fill } as CSSProperties : undefined} onClick={() => setSelectedSkillId(skill.id)} aria-label={`${skill.name} 상세 보기${charge ? (charge.ready ? " · 준비됨" : ` · 충전 ${Math.round(charge.fill * 100)}%`) : ""}`}><i>{skill.icon}</i><b>{GENERAL_SKILL_LABELS[skill.id] ?? skill.name}</b><em>Lv.{hud.levels[skill.id] ?? 0}</em></button>; })}{Array.from({ length: Math.max(0, 6 - normalSkills.length) }, (_, index) => <span className="ms-tool-empty" key={`empty-${index}`} aria-label="비어 있는 선택 기술 칸">+</span>)}</> : <><span><i>⌁</i><b>{MUDFLAT_UPGRADES.find((skill) => skill.id === "hoe")?.name}</b><em>Lv.{hud.levels.hoe ?? 0}</em></span><span><i>◇</i><b>{MUDFLAT_UPGRADES.find((skill) => skill.id === "net")?.name}</b><em>Lv.{hud.levels.net ?? 0}</em></span><span><i>✦</i><b>소금 결정의 정령</b><em>Lv.{hud.levels.salt ?? 0}</em></span><span><i>≫</i><b>장화</b><em>Lv.{hud.levels.boots ?? 0}</em></span><span><i>◉</i><b>쓸어담기</b><em>Lv.{hud.levels.basket ?? 0}</em></span></>}</section>{lumiLoadingLayer}{selectedSkill && selectedSkillDetail && <aside className="ms-skill-detail" role="dialog" aria-label={`${selectedSkill.name} 상세`}><button type="button" aria-label="기술 상세 닫기" onClick={() => setSelectedSkillId(null)}>×</button><i>{selectedSkill.icon}</i><div><small>{MUDFLAT_FIXED_GENERAL_SKILL_IDS.includes(selectedSkill.id) ? "기본 채집 도구" : "선택 기술"} · Lv.{hud.levels[selectedSkill.id] ?? 0}</small><b>{selectedSkill.name}</b><p>{selectedSkillDetail.current}</p><strong>{selectedSkillDetail.next}</strong></div></aside>}{screen === "upgrade" && !swapIncoming && <div className="ms-layer"><section><small>{supervisorActive ? "SUPERVISOR PAUSED" : `LEVEL ${hud.level}`}</small><h2>새 채집 기술을 고르세요</h2><p>{supervisorActive ? "기술을 선택하면 AI가 관전을 계속합니다." : `선택 기술 ${normalSkills.length} / 6 · 집게와 호미질은 기본 기술입니다.`}</p><div>{choices.map((item) => <button key={item.id} onClick={() => chooseUpgrade(item.id)}><i>{item.icon}</i><span><b>{item.name}</b><small>{item.description}</small></span><em>Lv.{hud.levels[item.id] ?? 0} → Lv.{(hud.levels[item.id] ?? 0) + 1}</em></button>)}</div><button type="button" className="ms-reroll" disabled={!canReroll} onClick={rerollUpgradeChoices}>새로고침 · 최대 체력 20% ({rerollCost}) 사용</button><small className="ms-skill-slots">기본 기술 이외에 6개의 채집 기술을 활성화할 수 있습니다. 가득 차면 하나를 보관하고 바꿉니다.{hud.storedSkillCount > 0 ? ` 보관 중 ${hud.storedSkillCount}개.` : ""}</small></section></div>}{screen === "upgrade" && swapIncoming && <div className="ms-layer"><section className="ms-skill-swap" aria-label="활성 기술 교체"><small>{supervisorActive ? "SUPERVISOR PAUSED" : "SKILL SWAP"}</small><h2>{withKoreanObject(swapIncoming.name)} 넣을 자리를 고르세요</h2><p>활성 기술 {MUDFLAT_SELECTABLE_SKILL_LIMIT} / {MUDFLAT_SELECTABLE_SKILL_LIMIT} · 내려놓은 기술은 레벨을 유지한 채 기술 인벤토리에 보관됩니다.</p><div>{normalSkills.map((skill) => <button type="button" key={skill.id} onClick={() => chooseSwap(skill.id)} aria-label={`${skill.name} 보관하고 ${swapIncoming.name} 활성화`}><i>{skill.icon}</i><span><b>{skill.name}</b><small>Lv.{hud.levels[skill.id] ?? 0} · 보관하기</small></span><em>→ {swapIncoming.name}</em></button>)}</div><button type="button" className="ms-swap-cancel" onClick={cancelSwap}>다른 기술 고르기</button><small className="ms-skill-slots">보관한 기술은 정비 화면에서 언제든 다시 활성화할 수 있습니다.</small></section></div>}{pauseLayer}{seafoodGuideLayer}{saveError && !exitOpen && <p className="ms-live-save-warning" role="status">{saveError}</p>}{exitOpen && <MudflatExitDialog onMain={() => leaveGame("main")} onHome={() => leaveGame("home")} onCancel={cancelExit} error={saveError} dailyChallenge={dailyChallengeActive} />}</main>;
+  return <main className={`ms-shell ms-game${hud.mode === "kids" ? " ms-kids-game" : ""}${supervisorActive ? " ms-supervisor-game" : ""}`}><header className="ms-game-head"><button onClick={openExitDialog} aria-label="나가기 선택">←</button><div className="ms-hud-title"><small>STAGE {hud.stage} · {activeStageProfile.name}</small><b>{formatClock(hud.elapsed)}</b></div><div className="ms-hud-score"><small>SCORE</small><b>{hud.score.toLocaleString()}</b></div><button onClick={pause} aria-label="일시정지">Ⅱ</button></header><section className="ms-canvas-wrap"><canvas ref={canvasRef} onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerEnd} onPointerCancel={pointerEnd} onLostPointerCapture={pointerEnd} aria-label={supervisorActive ? "AI 감독모드로 자동 진행 중인 해루질럿 게임 화면" : "해루질럿 게임 화면. 아무 곳이나 누르고 드래그해 이동합니다."} /><div className="ms-hud-bars" data-xp-collecting={hud.xpCollecting || undefined}><div className="hp"><span>체력</span><i><b style={{ width: `${hpWidth}%` }} /></i><em>{Math.floor(hud.hp)} / {Math.floor(hud.maxHp)}</em></div><div className="xp"><span>LV.{hud.level}</span><i><b style={{ width: `${xpWidth}%` }} /></i><em>{hud.xp} / {hud.nextXp}</em></div>{activeObjectiveProgress && <div className="goal" data-complete={activeObjectiveProgress.complete || undefined} role="status" aria-label={`보조 목표 ${activeObjectiveProgress.label} · ${activeObjectiveProgress.text}`}><span>목표</span><i><b style={{ width: `${Math.round(activeObjectiveProgress.ratio * 100)}%` }} /></i><em>{activeObjectiveProgress.text}</em></div>}</div>{supervisorActive && <aside className="ms-supervisor-status" role="status" aria-live="polite"><small>AI SUPERVISOR · {supervisorClears}단계 완료</small><b>{supervisorIntent}</b><span>실제 피해 판정 · 레벨업 선택만 직접 진행</span><button type="button" onClick={copySupervisorLog}>{supervisorLogCopyStatus || "플레이 로그 복사"}</button></aside>}{hud.mode === "normal" && <div className="ms-base-tools" aria-label="기본 채집 도구">{fixedNormalSkills.map((skill) => <button type="button" key={skill.id} onClick={() => setSelectedSkillId(skill.id)}><i>{skill.icon}</i><span>{GENERAL_SKILL_LABELS[skill.id] ?? skill.name} <em>Lv.{hud.levels[skill.id] ?? 0}</em></span></button>)}</div>}<div className="ms-caught"><b>채집 {hud.caught}</b><span>(최대 {hud.catchCapacity})</span></div>{!supervisorActive && <div className="ms-touch-hint">아무 곳이나 누르고 드래그</div>}{hud.tutorialActive && <button type="button" className="ms-tutorial-skip" onClick={skipFirstMoveGuide}>튜토리얼 건너뛰기</button>}</section><section className={`ms-tools${hud.mode === "kids" ? " ms-kids-tools" : ""}`} aria-label="선택 기술">{hud.mode === "normal" ? <>{normalSkills.map((skill) => { const charge = hud.charges[skill.id]; return <button type="button" key={skill.id} className={charge ? (charge.ready ? "is-charging is-ready" : "is-charging") : undefined} style={charge ? { "--ms-charge": charge.fill } as CSSProperties : undefined} onClick={() => setSelectedSkillId(skill.id)} aria-label={`${skill.name} 상세 보기${charge ? (charge.ready ? " · 준비됨" : ` · 충전 ${Math.round(charge.fill * 100)}%`) : ""}`}><i>{skill.icon}</i><b>{GENERAL_SKILL_LABELS[skill.id] ?? skill.name}</b><em>Lv.{hud.levels[skill.id] ?? 0}</em></button>; })}{Array.from({ length: Math.max(0, 6 - normalSkills.length) }, (_, index) => <span className="ms-tool-empty" key={`empty-${index}`} aria-label="비어 있는 선택 기술 칸">+</span>)}</> : <><span><i>⌁</i><b>{MUDFLAT_UPGRADES.find((skill) => skill.id === "hoe")?.name}</b><em>Lv.{hud.levels.hoe ?? 0}</em></span><span><i>◇</i><b>{MUDFLAT_UPGRADES.find((skill) => skill.id === "net")?.name}</b><em>Lv.{hud.levels.net ?? 0}</em></span><span><i>✦</i><b>소금 결정의 정령</b><em>Lv.{hud.levels.salt ?? 0}</em></span><span><i>≫</i><b>장화</b><em>Lv.{hud.levels.boots ?? 0}</em></span><span><i>◉</i><b>쓸어담기</b><em>Lv.{hud.levels.basket ?? 0}</em></span></>}</section>{lumiLoadingLayer}{selectedSkill && selectedSkillDetail && <aside className="ms-skill-detail" role="dialog" aria-label={`${selectedSkill.name} 상세`}><button type="button" aria-label="기술 상세 닫기" onClick={() => setSelectedSkillId(null)}>×</button><i>{selectedSkill.icon}</i><div><small>{MUDFLAT_FIXED_GENERAL_SKILL_IDS.includes(selectedSkill.id) ? "기본 채집 도구" : "선택 기술"} · Lv.{hud.levels[selectedSkill.id] ?? 0}</small><b>{selectedSkill.name}</b><p>{selectedSkillDetail.current}</p><strong>{selectedSkillDetail.next}</strong></div></aside>}{screen === "upgrade" && !swapIncoming && <div className="ms-layer"><section><small>{supervisorActive ? "SUPERVISOR PAUSED" : `LEVEL ${hud.level}`}</small><h2>새 채집 기술을 고르세요</h2><p>{supervisorActive ? "기술을 선택하면 AI가 관전을 계속합니다." : `선택 기술 ${normalSkills.length} / 6 · 집게와 호미질은 기본 기술입니다.`}</p><div>{choices.map((item) => { const owned = hud.inventoryLevels[item.id] ?? 0; const stored = hud.mode === "normal" && owned > 0 && !(item.id in hud.levels); return <button key={item.id} className={stored ? "is-stored" : undefined} onClick={() => chooseUpgrade(item.id)}><i>{item.icon}</i><span><b>{item.name}</b>{stored && <strong className="ms-choice-stored">보관 중 · 레벨 이어서 활성화</strong>}<small>{item.description}</small></span><em>Lv.{owned} → Lv.{owned + 1}</em></button>; })}</div><button type="button" className="ms-reroll" disabled={!canReroll} onClick={rerollUpgradeChoices}>새로고침 · 최대 체력 20% ({rerollCost}) 사용</button><small className="ms-skill-slots">기본 기술 이외에 6개의 채집 기술을 활성화할 수 있습니다. 가득 차면 하나를 보관하고 바꿉니다.{hud.storedSkillCount > 0 ? ` 보관 중 ${hud.storedSkillCount}개.` : ""}</small></section></div>}{screen === "upgrade" && swapIncoming && <div className="ms-layer"><section className="ms-skill-swap" aria-label="활성 기술 교체"><small>{supervisorActive ? "SUPERVISOR PAUSED" : "SKILL SWAP"}</small><h2>{withKoreanObject(swapIncoming.name)} 넣을 자리를 고르세요</h2><p>활성 기술 {MUDFLAT_SELECTABLE_SKILL_LIMIT} / {MUDFLAT_SELECTABLE_SKILL_LIMIT} · 내려놓은 기술은 레벨을 유지한 채 기술 인벤토리에 보관됩니다.</p><div>{normalSkills.map((skill) => <button type="button" key={skill.id} onClick={() => chooseSwap(skill.id)} aria-label={`${skill.name} 보관하고 ${swapIncoming.name} 활성화`}><i>{skill.icon}</i><span><b>{skill.name}</b><small>Lv.{hud.levels[skill.id] ?? 0} · 보관하기</small></span><em>→ {swapIncoming.name}</em></button>)}</div><button type="button" className="ms-swap-cancel" onClick={cancelSwap}>다른 기술 고르기</button><small className="ms-skill-slots">보관한 기술은 정비 화면에서 언제든 다시 활성화할 수 있습니다.</small></section></div>}{pauseLayer}{seafoodGuideLayer}{saveError && !exitOpen && <p className="ms-live-save-warning" role="status">{saveError}</p>}{exitOpen && <MudflatExitDialog onMain={() => leaveGame("main")} onHome={() => leaveGame("home")} onCancel={cancelExit} error={saveError} dailyChallenge={dailyChallengeActive} />}</main>;
 }

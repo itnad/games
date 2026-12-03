@@ -1,9 +1,10 @@
-import { and, asc, desc, eq, gt, lt, or } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, lt, or } from "drizzle-orm";
 import { getDb } from "../../../db";
 import { mudflatDailyResults } from "../../../db/schema";
 import {
   mudflatDailyChallengeForDate,
   mudflatDailyRecordIsBetter,
+  mudflatPreviousKstDate,
   normalizeMudflatDailyName,
   validMudflatDailyParticipantId,
 } from "../../mudflat-daily-challenge.js";
@@ -45,27 +46,72 @@ async function readRanking(challengeDate: string, limit = 20) {
     .limit(limit);
 }
 
+type RankedRecord = { id: number; score: number; caught: number; elapsed: number; completed: boolean };
+
+// 내 순위 = 나보다 앞선 귀환 기록 수 + 1. 상위 몇 명 안에서 찾지 않으므로 몇 위든 정확히 나온다.
+// 정렬 기준은 readRanking과 같다(점수 → 채집 수 → 짧은 시간 → 먼저 남긴 기록).
+async function readParticipantRank(challengeDate: string, record: RankedRecord | null) {
+  if (!record?.completed) return null;
+  const [row] = await getDb()
+    .select({ ahead: count() })
+    .from(mudflatDailyResults)
+    .where(and(
+      eq(mudflatDailyResults.challengeDate, challengeDate),
+      eq(mudflatDailyResults.completed, true),
+      or(
+        gt(mudflatDailyResults.score, record.score),
+        and(eq(mudflatDailyResults.score, record.score), gt(mudflatDailyResults.caught, record.caught)),
+        and(eq(mudflatDailyResults.score, record.score), eq(mudflatDailyResults.caught, record.caught), lt(mudflatDailyResults.elapsed, record.elapsed)),
+        and(eq(mudflatDailyResults.score, record.score), eq(mudflatDailyResults.caught, record.caught), eq(mudflatDailyResults.elapsed, record.elapsed), lt(mudflatDailyResults.id, record.id)),
+      ),
+    ));
+  return Number(row?.ahead ?? 0) + 1;
+}
+
+async function readFinisherCount(challengeDate: string) {
+  const [row] = await getDb()
+    .select({ total: count() })
+    .from(mudflatDailyResults)
+    .where(and(eq(mudflatDailyResults.challengeDate, challengeDate), eq(mudflatDailyResults.completed, true)));
+  return Number(row?.total ?? 0);
+}
+
+async function readParticipant(challengeDate: string, participantId: string | null) {
+  if (!validMudflatDailyParticipantId(participantId)) return null;
+  return (await getDb()
+    .select()
+    .from(mudflatDailyResults)
+    .where(and(eq(mudflatDailyResults.challengeDate, challengeDate), eq(mudflatDailyResults.participantId, participantId as string)))
+    .limit(1))[0] ?? null;
+}
+
+// 응답에는 참가자 ID를 싣지 않는다.
+function publicEntry<T extends { participantId: string }>(entry: T): Omit<T, "participantId"> {
+  const { participantId: _hidden, ...rest } = entry;
+  return rest;
+}
+
 export async function GET(request: Request) {
   const challenge = mudflatDailyChallengeForDate();
   try {
     const participantId = new URL(request.url).searchParams.get("participantId");
-    const db = getDb();
     const leaderboard = await readRanking(challenge.date);
-    const participant = validMudflatDailyParticipantId(participantId)
-      ? (await db
-          .select()
-          .from(mudflatDailyResults)
-          .where(and(eq(mudflatDailyResults.challengeDate, challenge.date), eq(mudflatDailyResults.participantId, participantId)))
-          .limit(1))[0] ?? null
-      : null;
-    const participantRank = participant?.completed
-      ? leaderboard.findIndex((entry) => entry.participantId === participant.participantId) + 1 || null
-      : null;
+    const participant = await readParticipant(challenge.date, participantId);
+    // 어제의 갯벌: 같은 KST 규칙으로 정해진 전날 조건, 상위 3명, 내 최종 순위. 어제 기록은 더 바뀌지 않는다.
+    const previousChallenge = mudflatDailyChallengeForDate(mudflatPreviousKstDate(challenge.date));
+    const previousParticipant = await readParticipant(previousChallenge.date, participantId);
 
     return Response.json({
       challenge,
-      leaderboard: leaderboard.map((entry, index) => ({ ...entry, rank: index + 1, participantId: undefined })),
-      participant: participant ? { ...participant, participantId: undefined, rank: participantRank } : null,
+      finishers: await readFinisherCount(challenge.date),
+      leaderboard: leaderboard.map((entry, index) => ({ ...publicEntry(entry), rank: index + 1 })),
+      participant: participant ? { ...publicEntry(participant), rank: await readParticipantRank(challenge.date, participant) } : null,
+      previous: {
+        challenge: previousChallenge,
+        finishers: await readFinisherCount(previousChallenge.date),
+        leaderboard: (await readRanking(previousChallenge.date, 3)).map((entry, index) => ({ ...publicEntry(entry), rank: index + 1 })),
+        participant: previousParticipant ? { ...publicEntry(previousParticipant), rank: await readParticipantRank(previousChallenge.date, previousParticipant) } : null,
+      },
     }, { headers: { "cache-control": "no-store" } });
   } catch (error) {
     return Response.json({ error: errorMessage(error), challenge }, { status: 500 });
@@ -153,13 +199,12 @@ export async function POST(request: Request) {
       .from(mudflatDailyResults)
       .where(and(eq(mudflatDailyResults.challengeDate, challenge.date), eq(mudflatDailyResults.participantId, participantId)))
       .limit(1))[0];
-    const ranking = participant.completed ? await readRanking(challenge.date, 100) : [];
-    const rankIndex = ranking.findIndex((entry) => entry.participantId === participantId);
 
     return Response.json({
       accepted: true,
       improved,
-      participant: { ...participant, participantId: undefined, rank: rankIndex >= 0 ? rankIndex + 1 : null },
+      finishers: await readFinisherCount(challenge.date),
+      participant: { ...publicEntry(participant), rank: await readParticipantRank(challenge.date, participant) },
     }, { status: inserted.length > 0 ? 201 : 200 });
   } catch (error) {
     return Response.json({ error: errorMessage(error) }, { status: 500 });

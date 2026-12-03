@@ -26,6 +26,12 @@ export function mudflatDailyChallengeForDate(date = mudflatKstDate()) {
   return { date: normalizedDate, stage, seed };
 }
 
+// 바로 전 KST 날짜("어제의 갯벌"). 날짜 문자열만 다루므로 기기 시간대와 무관하다.
+export function mudflatPreviousKstDate(date = mudflatKstDate()) {
+  const normalizedDate = /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : mudflatKstDate();
+  return new Date(Date.parse(`${normalizedDate}T00:00:00Z`) - 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
 export function normalizeMudflatDailyName(value) {
   if (typeof value !== "string") return "";
   return Array.from(value.replace(/[\u0000-\u001f\u007f]/g, "").trim().replace(/\s+/g, " ")).slice(0, 12).join("");

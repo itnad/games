@@ -20,12 +20,13 @@ type DailyLeaderboardEntry = {
   bossCaught: boolean;
 };
 type DailyParticipantResult = DailyLeaderboardEntry & { completed: boolean; rank: number | null };
-type DailyApiPayload = {
+type DailyBoard = {
   challenge: DailyChallenge;
+  finishers: number;
   leaderboard: DailyLeaderboardEntry[];
   participant: DailyParticipantResult | null;
-  error?: string;
 };
+type DailyApiPayload = DailyBoard & { previous?: DailyBoard; error?: string };
 
 export type MudflatDailyStart = DailyChallenge & { participantId: string; displayName: string };
 export type MudflatDailyResult = MudflatDailyStart & {
@@ -37,6 +38,7 @@ export type MudflatDailyResult = MudflatDailyStart & {
   bossCaught: boolean;
   submission: "submitting" | "saved" | "failed";
   rank: number | null;
+  finishers?: number;
   recordImproved?: boolean;
   message?: string;
 };
@@ -56,6 +58,11 @@ function getDailyIdentity() {
   const storedName = normalizeMudflatDailyName(window.localStorage.getItem(MUDFLAT_DAILY_NAME_KEY));
   const displayName = storedName || mudflatDailyDefaultName(participantId);
   return { participantId, displayName };
+}
+
+// "12위 / 귀환 87명". 귀환 인원을 모를 때는 순위만.
+export function mudflatDailyRankLabel(rank: number, finishers?: number) {
+  return finishers && finishers >= rank ? `${rank}위 / 귀환 ${finishers}명` : `${rank}위`;
 }
 
 function formatElapsed(seconds: number) {
@@ -81,9 +88,9 @@ export async function submitMudflatDailyResult(result: MudflatDailyResult) {
       completed: result.completed,
     }),
   });
-  const payload = await response.json() as { participant?: DailyParticipantResult; improved?: boolean; error?: string };
+  const payload = await response.json() as { participant?: DailyParticipantResult; improved?: boolean; finishers?: number; error?: string };
   if (!response.ok || !payload.participant) throw new Error(payload.error || "기록을 저장하지 못했습니다.");
-  return { participant: payload.participant, improved: payload.improved === true };
+  return { participant: payload.participant, improved: payload.improved === true, finishers: Number(payload.finishers) || 0 };
 }
 
 export function MudflatDailyChallengePanel({ onStart, hasActiveRun }: { onStart: (challenge: MudflatDailyStart) => void; hasActiveRun: boolean }) {
@@ -135,7 +142,7 @@ export function MudflatDailyChallengePanel({ onStart, hasActiveRun }: { onStart:
       </div>
       {hasActiveRun && <p className="ms-daily-preserve">진행 중인 일반 원정 저장은 그대로 유지됩니다.</p>}
       {payload?.participant && <div className={`ms-daily-own${payload.participant.completed ? " is-clear" : ""}`}>
-        <span>{payload.participant.completed ? `${payload.participant.rank ? `${payload.participant.rank}위` : "순위 집계 중"}` : "재도전 가능"}</span>
+        <span>{payload.participant.completed ? (payload.participant.rank ? mudflatDailyRankLabel(payload.participant.rank, payload.finishers) : "순위 집계 중") : "재도전 가능"}</span>
         <b>{payload.participant.completed ? `${payload.participant.score.toLocaleString()}점` : "아직 귀환 기록 없음"}</b>
         <small>{payload.participant.completed ? `채집 ${payload.participant.caught} · ${formatElapsed(payload.participant.elapsed)}` : "귀환에 성공하면 최고 기록이 등록됩니다."}</small>
       </div>}
@@ -146,6 +153,15 @@ export function MudflatDailyChallengePanel({ onStart, hasActiveRun }: { onStart:
           <em>{entry.rank}</em><span><b>{entry.displayName}</b><small>채집 {entry.caught} · {formatElapsed(entry.elapsed)}</small></span><strong>{entry.score.toLocaleString()}</strong>
         </li>)}</ol> : <p>아직 귀환에 성공한 기록이 없습니다. 오늘의 첫 기록을 남겨보세요.</p>}
       </details>
+      {payload?.previous && (payload.previous.finishers > 0 || payload.previous.participant) && <details className="ms-daily-ranking ms-daily-yesterday">
+        <summary><span><small>YESTERDAY · STAGE {payload.previous.challenge.stage}</small><b>어제의 갯벌 결과</b></span><em>귀환 {payload.previous.finishers}명</em><i>⌄</i></summary>
+        <p className="ms-daily-yesterday-own">{payload.previous.participant?.completed && payload.previous.participant.rank
+          ? `내 기록 ${payload.previous.participant.rank}위 · ${payload.previous.participant.score.toLocaleString()}점`
+          : payload.previous.participant ? "어제는 귀환 기록 없이 마쳤습니다." : "어제는 참가하지 않았습니다."}</p>
+        {payload.previous.leaderboard.length > 0 && <ol>{payload.previous.leaderboard.map((entry) => <li key={entry.id} className={`rank-${entry.rank}`}>
+          <em>{entry.rank}</em><span><b>{entry.displayName}</b><small>채집 {entry.caught} · {formatElapsed(entry.elapsed)}</small></span><strong>{entry.score.toLocaleString()}</strong>
+        </li>)}</ol>}
+      </details>}
     </div>
   </details>;
 }
@@ -168,7 +184,7 @@ export function MudflatDailyResultPanel({ result, onBack, onRetrySubmit }: { res
       <small>DAILY MUDFLAT · {result.date.replaceAll("-", ".")}</small>
       <h1>{result.completed ? "오늘의 갯벌 귀환 성공" : "오늘의 갯벌 도전 종료"}</h1>
       <p>{result.completed ? "같은 조건에서 도전한 해루질꾼들과 기록을 비교해 보세요." : "귀환에는 실패했지만 오늘의 채집 기록은 남았습니다."}</p>
-      <div className="ms-daily-result-score"><span>{result.submission !== "saved" ? "기록 중" : result.recordImproved ? result.rank ? `${result.rank}위` : "최고 기록 갱신" : "기존 최고 유지"}</span><b>{result.completed ? result.score.toLocaleString() : "–"}<em>{result.completed ? "점" : "귀환 실패"}</em></b></div>
+      <div className="ms-daily-result-score"><span>{result.submission !== "saved" ? "기록 중" : result.recordImproved ? result.rank ? mudflatDailyRankLabel(result.rank, result.finishers) : "최고 기록 갱신" : "기존 최고 유지"}</span><b>{result.completed ? result.score.toLocaleString() : "–"}<em>{result.completed ? "점" : "귀환 실패"}</em></b></div>
       <div className="ms-daily-result-grid">
         <span><small>도전 단계</small><b>{result.stage}</b></span>
         <span><small>채집</small><b>{result.caught}마리</b></span>

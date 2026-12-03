@@ -24,7 +24,7 @@
 | `mudflat-dev-build.js` | 맞춤 원정 빌드 명세의 기본값·검증·캠페인 변환·시드 결정(순수 함수) |
 | `mudflat-daily-challenge.js` | 한국 표준시 기준 일일 단계·시드와 익명 이름 규칙 |
 | `mudflat-daily-challenge-panel.tsx` | 오늘의 갯벌 진입, 통합 순위, 결과 공유 카드 |
-| `api/haeru-daily/route.ts` | 일일 기록 조회·최초 결과 등록과 입력 검증 |
+| `api/haeru-daily/route.ts` | 일일 기록 조회·최초 결과 등록과 입력 검증. GET은 오늘의 상위 20명·귀환 인원·내 기록과 `previous`(어제 조건·귀환 인원·상위 3명·내 최종 기록)를 돌려줍니다. 내 순위는 같은 정렬 기준으로 앞선 귀환 기록 수를 세어 정합니다(`readParticipantRank`). 응답에는 참가자 ID를 싣지 않습니다 |
 
 최상위 게임 파일에 새 순수 계산을 직접 늘리지 않습니다. 지형, 확률, 가격, 충돌 규칙은 독립 모듈로 옮기고 Node 테스트에서 검증합니다.
 
@@ -45,7 +45,7 @@
 - `Campaign.gemsCollected`는 플레이어에게 실제로 도착한 경험치 보석의 캠페인 누적 수입니다. 런타임 `gemsCollected`가 원정 중 올라가고 단계 성공 시 되돌려 씁니다. 소쿠리의 달인 상태(`guardBasketPullClock`, `guardBasketCharges`, `guardBasketRechargeClock`, `guardBasketFlashLife`, `guardBasketInvulnerable`)는 런타임에만 있으며 이어하기 저장에 포함되고, 예전 저장은 0과 완충 1회로 보완합니다.
 - 런타임은 `skillInventory`(인벤토리 전체)와 `activeSkills`를 들고 다니고, 효과 계산이 읽는 `runtime.levels`에는 기본 기술과 활성 기술만 남깁니다. 단계 성공 시 `skillInventory`와 `activeSkills`를 캠페인에 되돌려 씁니다. 이어하기 저장은 세 값을 모두 담고, `decodeMudflatRun`은 예전 저장의 `levels`를 인벤토리로 보고 활성 목록을 보완합니다.
 - `Runtime`: 진행 중 원정의 플레이어, 월드 엔티티, 타이머, 이펙트, `seed`, `rngState`입니다.
-- `Hud`: 화면 표시용 축약 상태입니다. `levels`에는 활성 기술만 있고, 보조 목표 카운터용 `rocksFlipped`와 보관 중인 기술 수 `storedSkillCount`를 함께 복사합니다. 기술 상세 패널(`mudflatSkillDetail`)은 호미봇·건곤대나이 문구에 호미질·돌뒤집개 레벨을 함께 받아 "결과 등급 기준"을 표시합니다.
+- `Hud`: 화면 표시용 축약 상태입니다. `levels`에는 작동 중인 기술(기본 + 활성)만, `inventoryLevels`에는 보관 기술까지 포함한 기술 인벤토리 전체가 있습니다. 레벨업 선택지와 일시정지 화면의 레벨은 `inventoryLevels`로 표시합니다(활성 레벨로 표시하면 보관 기술이 `Lv.0`으로 보여 초기화된 것처럼 보임). 보조 목표 카운터용 `rocksFlipped`와 보관 중인 기술 수 `storedSkillCount`를 함께 복사합니다. 기술 상세 패널(`mudflatSkillDetail`)은 호미봇·건곤대나이 문구에 호미질·돌뒤집개 레벨을 함께 받아 "결과 등급 기준"을 표시합니다.
 - `choiceIds`, `nextSequence`: 기술 선택 복원과 엔티티 ID 충돌 방지용입니다.
 
 런타임의 새 필드는 저장 템플릿 검사 대상입니다. 이전 저장에도 기본값을 줄 수 있는 필드는 `decodeMudflatRun`에서 명시적으로 보완하고 테스트합니다. 의미가 달라져 안전하게 변환할 수 없으면 저장 버전을 올립니다.
@@ -62,6 +62,10 @@
 - 프레임 사이 시간은 34ms로 잘린 가변 값입니다. 30fps보다 느린 기기에서는 게임 시간이 실제 시간보다 느리게 흐르고, 주사율이 다르면 같은 시드도 세부 전개가 달라질 수 있습니다.
 - `/haeru-dev`의 일반 QA 프리셋은 고정 시드(`20261102 + 단계 × 101`)를 사용합니다. 감독모드는 기본적으로 실행할 때마다 새 시드를 만들며, 로그에 남은 시드를 직접 입력하면 같은 조건을 다시 시작할 수 있습니다. 맞춤 원정 빌더는 `단계별 고정`(프리셋과 같은 값)·`무작위`·`직접 입력` 중 고릅니다.
 - 감독모드는 같은 실제 런타임·충돌·피해 규칙을 사용하며 `Math.random()` 없이 현재 월드 상태와 감독 AI 자신의 기억(계획한 경로, 진전 기록, 잠시 포기한 목표, 생물별 접근 속도)만으로 다음 이동을 판단합니다. 따라서 같은 시드·화면 크기로 시작하면 월드와 첫 움직임은 같습니다. 다만 레벨업 선택지가 무작위이고(위 예외) 프레임 시간에 따라 세부 전개가 달라지므로, 판 전체가 똑같이 되풀이되지는 않습니다.
+
+### 기술 스탯표
+
+`/haeru-dev`의 **기술 스탯표**는 `app/mudflat-skill-stat-table.js`의 `mudflatSkillStatTable()`이 엔진의 기술 수치 함수(`mudflat*Stats`, `mudflatNetThrowStats`, `mudflatPickupRadius`, `mudflatBootsSpeedMultiplier`, `mudflatBootsMudRelief`, `mudflatClamGradeChances`)를 Lv.1~6으로 불러 만듭니다. 값을 따로 적어 두지 않으므로 수치를 바꾸면 표도 바뀝니다. 게임 루프도 같은 도우미를 쓰고, 뜰채·쓸어담기·장화 공식을 게임 쪽에 다시 적지 않습니다. 위쪽 `주기·재사용 한눈에` 표는 주기 행이 있는 기술만, 아래 `기술별 상세`는 모든 기술을 기본 → 선택 → 해금형 순으로 접어 보여 줍니다. 단위는 행 이름에 두고, 1200px 이상 범위는 `화면`으로 적습니다.
 
 ## 5. 개발용 감독모드
 

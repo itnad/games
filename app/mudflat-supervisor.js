@@ -42,7 +42,13 @@ const KITE_ESCAPE_ANGLES = [...KITE_ANGLES, 95, -95, 115, -115];
 const KITE_HORIZON = .6;             // 물러날 방향을 고를 때 내다보는 시간(초)
 const KITE_SLOW_AHEAD_PENALTY = 900; // 그 너머가 느린 지형이면 들어가지 않게 하는 벌점
 const RETURN_TERRAIN_WEIGHT = 20;    // 귀환·대피 때의 느린 지형 벌점(평소 260)
-const KITE_TERRAIN_WEIGHT = 120;     // 복어·보스에게서 물러날 때의 느린 지형 벌점: 물골로 물러나면 속도가 68%로 떨어져 따라잡히므로 마른 땅을 고른다
+const KITE_TERRAIN_WEIGHT = 120;
+// 경로를 계획한 채집 목표(조개구멍·바위·경험치)의 한 걸음 지형 벌점(평소 260). 경로가 이미 물골을 가장 짧게 건너는 길을
+// 골랐으므로 걸음마다 다시 크게 막지 않는다: 260이면 물골에 들어가는 한 걸음(약 340)이 진전 점수(약 150)를 넘어,
+// 2단계 출발점 옆 물골 앞에서 구멍을 두고 좌우로 왕복하다 "진전 없음"으로 포기했다.
+const ROUTED_WORK_TERRAIN_WEIGHT = 20;
+// 조개구멍을 고를 때 느린 지형 안의 구멍에 더하는 거리(px, 위험도 1 기준). 물골(0.65) 안의 구멍은 약 80px 더 먼 셈이다.
+const HOLE_TERRAIN_DETOUR = 120;     // 복어·보스에게서 물러날 때의 느린 지형 벌점: 물골로 물러나면 속도가 68%로 떨어져 따라잡히므로 마른 땅을 고른다
 const DEFAULT_PLAYER_SPEED = 155;
 const KITE_GRAB_MIN_XP = 5;          // 복어를 상대하는 사이에도 먼저 주울 만한 경험치(복어 7, 큰 게 6~10)
 const KITE_GRAB_GAP = 35;            // 주우러 간 자리에서 추격자의 접촉 반경까지 남아야 하는 거리
@@ -216,8 +222,11 @@ function targetForState(state, memory) {
   }
   const safeHoles = state.clamHoles.filter((hole) => distance(state.player, hole) <= MUDFLAT_SUPERVISOR_CLAM_SEARCH_RANGE
     && holeHasClearApproach(hole) && allowed("clam", hole) && holeIsWorkable(hole, holeMargin(hole)));
+  // 물골·깊은 펄 안의 구멍은 조금 더 먼 것으로 본다: 비슷한 거리라면 마른 땅의 구멍을 먼저 판다(서 있는 동안 게가 오면
+  // 느린 지형에서는 빠져나오기 어렵다). 물골 안의 구멍밖에 없으면 그 구멍으로 간다.
+  const holeCost = (hole) => distance(state.player, hole) + Math.max(0, Number(state.terrainRisk?.(hole)) || 0) * HOLE_TERRAIN_DETOUR;
   const nearestHole = safeHoles.length > 0
-    ? safeHoles.reduce((nearest, item) => distance(state.player, item) < distance(state.player, nearest) ? item : nearest)
+    ? safeHoles.reduce((nearest, item) => holeCost(item) < holeCost(nearest) ? item : nearest)
     : null;
   const activeHole = state.clamHoles
     .filter((item) => (item.progress ?? 0) > 0 && allowed("clam", item))
@@ -474,7 +483,8 @@ function targetForState(state, memory) {
 function hazardPenalty(point, state, target, routed = false) {
   // 느린 지형(물골·깊은 펄) 벌점. 귀환·대피는 물골 건너편에 있어도 반드시 가야 하므로 작게 준다: 크게 주면 폭 64px 물골을
   // 건너는 한 걸음의 벌점(약 1,180)이 귀환 진전 점수(약 310)를 넘어, 물골을 따라 캠프 반대쪽으로 올라가다 귀환에 실패했다.
-  let penalty = Math.max(0, Number(state.terrainRisk?.(point)) || 0) * (target.terrainWeight ?? 260);
+  const terrainWeight = target.terrainWeight ?? (routed && RELEASABLE_KINDS.has(target.kind) ? ROUTED_WORK_TERRAIN_WEIGHT : 260);
+  let penalty = Math.max(0, Number(state.terrainRisk?.(point)) || 0) * terrainWeight;
   // 경로를 미리 계획한 목표는 경로가 바위와의 간격을 이미 지킨다. 넓은 여유(84)를 그대로 두면 바위 근처의 구멍으로
   // 다가가는 걸음마다 벌점이 진전 점수를 넘어, 제자리에 서거나 좌우로 방향만 뒤집었다.
   const rockMargin = routed ? 26 : 84;
