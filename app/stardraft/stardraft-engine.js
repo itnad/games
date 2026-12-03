@@ -2820,6 +2820,50 @@ const STUCK_SEARCH = 8;
  * 목표에 다가가는 중인 지상 유닛이 막혔는지. STUCK_WINDOW마다 위치를 재서, 낼 수 있는 속도의 25%도 못 움직였으면 막힌 것이다.
  * 도망가는 적을 쫓는 경우는 실제로 움직이므로 걸리지 않는다.
  */
+/** 근접 유닛이 둘레의 빈자리를 찾기 시작하는 거리, 둘레를 나누는 수. */
+const CONTACT_REACH = 6;
+const CONTACT_SLOTS = 12;
+
+/**
+ * 근접 유닛이 다가갈 자리: 목표 몸 둘레(맞닿는 거리)를 CONTACT_SLOTS개로 나눈 자리 가운데, 다른 지상 유닛(아군·적)이 차지하지 않았고
+ * 다른 아군 근접 유닛이 이미 가기로 한 곳이 아닌 가장 가까운 자리. 목표가 CONTACT_REACH칸보다 멀거나 빈자리가 없으면 null(목표 한가운데로 간다).
+ * 예전에는 목표 한가운데로 곧장 가서, 한 줄로 선 해병 앞에 저글링 절반만 닿고 나머지는 앞 저글링 뒤에 막혀 서 있었다
+ * (저글링 24 대 해병 16: 닿은 저글링이 늘 12기 안팎).
+ */
+function meleeContactSpot(state, unit, target, d) {
+  if (d > CONTACT_REACH) return null;
+  const ring = target.radius + unit.radius + 0.15;
+  let best = null;
+  let bestScore = Infinity;
+  for (let index = 0; index < CONTACT_SLOTS; index += 1) {
+    const angle = (index / CONTACT_SLOTS) * Math.PI * 2;
+    const spot = { x: target.x + Math.cos(angle) * ring, y: target.y + Math.sin(angle) * ring };
+    let taken = false;
+    for (const other of state.units) {
+      if (other === unit || other === target || other.hp <= 0 || other.group === "cargo" || isFlying(other)) continue;
+      const room = (other.radius + unit.radius) * 0.85;
+      if (Math.abs(other.x - spot.x) > room + 1 || Math.abs(other.y - spot.y) > room + 1) continue;
+      if (distance(other.x, other.y, spot.x, spot.y) < room) {
+        taken = true;
+        break;
+      }
+      // 다른 아군 근접 유닛이 이미 이 자리로 가고 있다.
+      if (other.side === unit.side && other.contactSpot && other.contactSpot.target === target.id && distance(other.contactSpot.x, other.contactSpot.y, spot.x, spot.y) < 0.5) {
+        taken = true;
+        break;
+      }
+    }
+    if (taken) continue;
+    const score = distance(unit.x, unit.y, spot.x, spot.y);
+    if (score < bestScore) {
+      best = spot;
+      bestScore = score;
+    }
+  }
+  unit.contactSpot = best ? { ...best, target: target.id } : undefined;
+  return best;
+}
+
 function stuckOn(state, unit, target, speed) {
   if (isFlying(unit)) return false;
   const anchor = unit.approach;
@@ -3275,7 +3319,10 @@ function stepUnits(state, dt) {
           unit.hp -= 10;
           state.effects.push({ kind: "stim", side: unit.side, x1: unit.x, y1: unit.y, x2: unit.x, y2: unit.y, ttl: 0.4, max: 0.4 });
         }
-        moveToward(unit, target.x, target.y, speed, dt);
+        // 근접 유닛은 목표 몸 둘레의 빈자리로 간다(앞이 막히면 옆·뒤로 돌아 들어간다).
+        const spot = def.role === "melee" && target.kind === "unit" ? meleeContactSpot(state, unit, target, d) : null;
+        if (spot) moveToward(unit, spot.x, spot.y, speed, dt);
+        else moveToward(unit, target.x, target.y, speed, dt);
       }
       continue;
     }
@@ -3627,7 +3674,7 @@ function choosePatient(state, unit, previous) {
 }
 
 /** 메딕이 맞은 뒤 치료하며 물러나는 시간(초). */
-const MEDIC_KITE_HIT = Number(globalThis.process?.env?.MKH ?? 1);
+const MEDIC_KITE_HIT = 1;
 
 /** 메딕이 물러날 상대: 자기를 칠 수 있는 적 가운데 그 사거리(+1.5칸) 안으로 가장 깊이 들어온 적. */
 function medicThreat(state, unit) {
