@@ -1,6 +1,7 @@
 // 오늘의 갯벌 결과 공유 이미지(1080 × 1350, SNS 피드 4:5 비율). 문구는 mudflatDailyShareCard가 정하고 여기서는 그리기만 한다.
 // 결과 화면과 같은 짙은 청록 바탕·호박색 강조를 쓰고, 글꼴은 페이지 글꼴을 그대로 쓴다.
 import { mudflatDailyShareCard } from "./mudflat-daily-challenge.js";
+import { canEncodeIndexedPng, encodeIndexedPng, quantizeRgba } from "./indexed-png.js";
 
 export type MudflatDailyShareCard = ReturnType<typeof mudflatDailyShareCard>;
 
@@ -39,17 +40,13 @@ function loadImage(src: string) {
 
 export function drawMudflatDailyShareCard(context: CanvasRenderingContext2D, card: MudflatDailyShareCard, family: string, mascot: HTMLImageElement | null) {
   const width = MUDFLAT_SHARE_CARD_WIDTH; const height = MUDFLAT_SHARE_CARD_HEIGHT; const inset = 84;
-  const background = context.createLinearGradient(0, 0, width, height);
-  background.addColorStop(0, "#244f46"); background.addColorStop(.55, "#203b37"); background.addColorStop(1, "#3f302c");
-  context.fillStyle = background; context.fillRect(0, 0, width, height);
-  const glow = context.createRadialGradient(width * .78, 220, 20, width * .78, 220, 520);
-  glow.addColorStop(0, "#4f8f7f66"); glow.addColorStop(1, "#4f8f7f00");
-  context.fillStyle = glow; context.fillRect(0, 0, width, height);
+  // 배경은 단색이다. 그라데이션은 PNG 압축이 거의 안 돼 파일이 1MB를 넘기 때문에 쓰지 않는다(목표 100KB 이하).
+  context.fillStyle = "#23453f"; context.fillRect(0, 0, width, height);
 
   // 바닥의 갯벌 물결.
   context.lineWidth = 6; context.lineCap = "round";
   [0, 1, 2].forEach((row) => {
-    context.strokeStyle = `rgba(255, 226, 170, ${.08 + row * .04})`;
+    context.strokeStyle = ["#344f45", "#3e584b", "#486050"][row];
     context.beginPath();
     const baseY = height - 310 + row * 40;
     for (let x = -20; x <= width + 20; x += 20) {
@@ -61,7 +58,7 @@ export function drawMudflatDailyShareCard(context: CanvasRenderingContext2D, car
 
   if (mascot) {
     const size = 230;
-    context.save(); context.globalAlpha = .92;
+    context.save();
     context.drawImage(mascot, width - inset - size + 20, 96, size, size * (mascot.naturalHeight / mascot.naturalWidth || 1));
     context.restore();
   }
@@ -77,8 +74,8 @@ export function drawMudflatDailyShareCard(context: CanvasRenderingContext2D, car
   // 점수 칸.
   const scoreTop = 400; const scoreHeight = 300;
   roundedRect(context, inset, scoreTop, width - inset * 2, scoreHeight, 40);
-  context.fillStyle = "#fff7df14"; context.fill();
-  context.strokeStyle = "#ffe1a540"; context.lineWidth = 2; context.stroke();
+  context.fillStyle = "#2f534b"; context.fill();
+  context.strokeStyle = "#5b6d5c"; context.lineWidth = 2; context.stroke();
   if (card.rankText) {
     context.font = `900 34px ${family}`;
     const pillWidth = context.measureText(card.rankText).width + 56;
@@ -102,7 +99,7 @@ export function drawMudflatDailyShareCard(context: CanvasRenderingContext2D, car
   card.stats.forEach((stat, index) => {
     const x = inset + index * (statWidth + gap);
     roundedRect(context, x, statTop, statWidth, statHeight, 30);
-    context.fillStyle = "#0b18182e"; context.fill();
+    context.fillStyle = "#1d3a35"; context.fill();
     context.fillStyle = "#c4b8a9"; context.font = `700 28px ${family}`;
     context.fillText(stat.label, x + 32, statTop + 60);
     context.fillStyle = "#fff9ea"; fitFont(context, stat.value, 900, 56, 36, statWidth - 64, family);
@@ -113,7 +110,7 @@ export function drawMudflatDailyShareCard(context: CanvasRenderingContext2D, car
     context.font = `900 32px ${family}`;
     const badgeWidth = context.measureText(card.badge).width + 64;
     roundedRect(context, inset, statTop + statHeight + 34, badgeWidth, 62, 31);
-    context.fillStyle = "#ff9a3c33"; context.fill();
+    context.fillStyle = "#4a4632"; context.fill();
     context.fillStyle = "#ffcf9a"; context.fillText(card.badge, inset + 32, statTop + statHeight + 76);
   }
 
@@ -133,6 +130,14 @@ export async function renderMudflatDailyShareCard(card: MudflatDailyShareCard, m
   try { await document.fonts?.ready; } catch { /* 글꼴 대기 실패는 기본 글꼴로 그린다 */ }
   const family = getComputedStyle(document.body).fontFamily || "sans-serif";
   drawMudflatDailyShareCard(context, card, family, await loadImage(mascotSrc));
+  // 256색 팔레트 PNG로 줄인다(100KB 이하). 압축 API가 없거나 실패하면 캔버스 기본 PNG를 쓴다.
+  if (canEncodeIndexedPng()) {
+    try {
+      const { palette, indices } = quantizeRgba(context.getImageData(0, 0, canvas.width, canvas.height).data);
+      const bytes = await encodeIndexedPng(canvas.width, canvas.height, palette, indices);
+      return new File([bytes], card.fileName, { type: "image/png" });
+    } catch { /* 아래 기본 PNG로 */ }
+  }
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
   return blob ? new File([blob], card.fileName, { type: "image/png" }) : null;
 }

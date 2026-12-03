@@ -4990,6 +4990,9 @@ test("offers one shared daily Mudflat ranking without overwriting ordinary exped
   assert.match(shareCard, /export const MUDFLAT_SHARE_CARD_WIDTH = 1080;/);
   assert.match(shareCard, /export const MUDFLAT_SHARE_CARD_HEIGHT = 1350;/);
   assert.match(shareCard, /canvas\.toBlob\(resolve, "image\/png"\)/);
+  // 공유 이미지는 100KB 이하가 되도록 단색 배경에 256색 팔레트 PNG로 만든다(그라데이션은 압축이 안 됨).
+  assert.match(shareCard, /quantizeRgba\(context\.getImageData\(0, 0, canvas\.width, canvas\.height\)\.data\)/);
+  assert.doesNotMatch(shareCard, /create(Linear|Radial)Gradient|globalAlpha/);
   assert.match(dailyPanel, /const cardReady = result\.submission !== "submitting";/);
   assert.match(dailyPanel, /renderMudflatDailyShareCard\(card, result\.bossCaught \? "\/mudflat-creatures\/king-crab\.svg" : "\/mudflat-creatures\/small-crab\.svg"\)/);
   assert.match(dailyPanel, /if \(shareFile && navigator\.canShare\?\.\(\{ files: \[shareFile\] \}\)\) await navigator\.share\(/);
