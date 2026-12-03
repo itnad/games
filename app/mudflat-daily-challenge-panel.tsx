@@ -52,6 +52,11 @@ function createParticipantId() {
   return Array.from(bytes, (value) => value.toString(16).padStart(2, "0")).join("");
 }
 
+// 오늘의 갯벌과 일반 원정 순위가 같은 익명 참가자 ID·이름을 쓴다.
+export function getMudflatParticipantIdentity() {
+  return getDailyIdentity();
+}
+
 function getDailyIdentity() {
   let participantId = window.localStorage.getItem(MUDFLAT_DAILY_PARTICIPANT_KEY) ?? "";
   if (!participantId) {

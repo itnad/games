@@ -28,6 +28,24 @@ export const mudflatDailyResults = sqliteTable("mudflat_daily_results", {
   index("mudflat_daily_results_ranking_index").on(table.challengeDate, table.completed, table.score),
 ]);
 
+// 일반 원정 순위. period는 주간(KST 월요일 날짜) 또는 "all"(역대)이고, 참가자마다 기간별 최고 기록 하나만 남긴다.
+export const mudflatExpeditionResults = sqliteTable("mudflat_expedition_results", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  period: text("period").notNull(),
+  participantId: text("participant_id").notNull(),
+  displayName: text("display_name").notNull(),
+  clearedStages: integer("cleared_stages").notNull(),
+  score: integer("score").notNull(),
+  caught: integer("caught").notNull(),
+  level: integer("level").notNull(),
+  skills: text("skills").notNull().default("[]"),
+  rescues: integer("rescues").notNull().default(0),
+  createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+  uniqueIndex("mudflat_expedition_results_period_participant_unique").on(table.period, table.participantId),
+  index("mudflat_expedition_results_ranking_index").on(table.period, table.clearedStages, table.score),
+]);
+
 export const baksalDailyResults = sqliteTable("baksal_daily_results", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   challengeDate: text("challenge_date").notNull(),

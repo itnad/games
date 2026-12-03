@@ -36,6 +36,13 @@
       "when": 1795392730742,
       "tag": "0004_stardraft_daily_by_race",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1796278643280,
+      "tag": "0005_mudflat_expedition_results",
+      "breakpoints": true
     }
   ]
 }

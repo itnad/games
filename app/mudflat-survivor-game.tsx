@@ -6,6 +6,8 @@ import { drawLumiGatherer, loadLumiArt } from "./mudflat-lumi-renderer";
 import { GameObjectiveGuide } from "./game-objective-guide";
 import { PAPEROID_BUILD_ID } from "./app-version";
 import { MudflatDailyChallengePanel, MudflatDailyResultPanel, submitMudflatDailyResult, type MudflatDailyResult, type MudflatDailyStart } from "./mudflat-daily-challenge-panel";
+import { MudflatExpeditionRankingPanel, MudflatExpeditionRecordPanel, type MudflatExpeditionOutcome } from "./mudflat-expedition-ranking-panel";
+import { mudflatExpeditionRecord } from "./mudflat-expedition-ranking.js";
 import { MudflatHoldButton, MudflatRetryButton } from "./mudflat-retry-button";
 import { createRescueRetryCampaign, createStageEntryCheckpoint, mudflatRescueCost } from "./mudflat-retry.js";
 import { registerDevEntryTap, withSecretExpeditionSkills } from "./mudflat-secret-entry.js";
@@ -469,6 +471,7 @@ function readSavedCampaign(): Campaign | null {
       level: Math.max(1, Math.floor(value.level ?? 1)), xp: Math.max(0, Math.floor(value.xp ?? 0)), nextXp: Math.max(1, Math.floor(value.nextXp ?? 8)),
       levels: { ...value.levels }, activeSkills: mudflatNormalizeActiveSkills(value.levels, value.activeSkills, value.mode), equipment: { ...value.equipment }, inventory: { ...value.inventory }, lastHaul: { ...(value.lastHaul ?? {}) }, lastSaleValue: Math.max(0, Math.floor(value.lastSaleValue ?? 0)), totalScore: Math.max(0, Math.floor(value.totalScore ?? 0)), lastBossCaught: Boolean(value.lastBossCaught), gemsCollected: Math.max(0, Math.floor(value.gemsCollected ?? 0)), digsCompleted: Math.max(0, Math.floor(value.digsCompleted ?? 0)), lateRockFlips: Math.max(0, Math.floor(value.lateRockFlips ?? 0)), hitByCrab: value.hitByCrab === true, hitByShrimp: value.hitByShrimp === true, hitByRock: value.hitByRock === true, hitByTide: value.hitByTide === true, hitByMosquito: value.hitByMosquito === true, hitByPufferfish: value.hitByPufferfish === true,
       lastObjectiveLabel: String(value.lastObjectiveLabel ?? ""), lastObjectiveComplete: Boolean(value.lastObjectiveComplete), lastObjectiveBonus: Math.max(0, Math.floor(value.lastObjectiveBonus ?? 0)), pendingSkillDiscovery: Boolean(value.pendingSkillDiscovery),
+      rankEligible: value.rankEligible === true, totalCaught: Math.max(0, Math.floor(value.totalCaught ?? 0)), rescues: Math.max(0, Math.floor(value.rescues ?? 0)),
     };
     restored.maxHp = derivedMaxHp(restored.baseMaxHp, restored.equipment, restored.levels, restored.mode);
     restored.hp = Math.min(restored.hp, restored.maxHp);
@@ -2422,6 +2425,7 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
   const [seafoodGuideOpen, setSeafoodGuideOpen] = useState(false);
   const [lumiLoadStatus, setLumiLoadStatus] = useState<"loading" | "ready" | "error">("loading");
   const [dailyResult, setDailyResult] = useState<MudflatDailyResult | null>(null);
+  const [expeditionOutcome, setExpeditionOutcome] = useState<MudflatExpeditionOutcome | null>(null);
   const [dailyChallengeActive, setDailyChallengeActive] = useState(false);
   const [pearlCelebration, setPearlCelebration] = useState<number | null>(null);
   const [supervisorSessionActive, setSupervisorActive] = useState(false);
@@ -2718,6 +2722,8 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
       stage: Math.max(1, Math.floor(launch.campaign.stage)),
       hp: Math.max(1, Math.min(launch.campaign.hp, launch.campaign.maxHp)),
       pendingSkillDiscovery: false,
+      // 개발 도구로 시작한 원정은 프리셋·빌더·감독 모두 원정 순위에 등록하지 않는다.
+      rankEligible: false,
     };
     const runtime = makeRuntime(nextCampaign, launch.seed);
     runtime.firstMoveGuide = launch.tutorial ? createFirstMoveGuide() : null;
@@ -2774,7 +2780,8 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
     discardActiveRun();
     const entryStage = Math.max(1, Math.min(highestUnlockedStage, Math.floor(stage)));
     const freshCampaign = createCampaign(characterId, mode, entryStage);
-    const nextCampaign = secretEntry ? withSecretExpeditionSkills(freshCampaign) : freshCampaign;
+    // 아무것도 없이 1단계부터 시작한 일반 원정만 원정 순위에 등록할 수 있다.
+    const nextCampaign = secretEntry ? withSecretExpeditionSkills(freshCampaign) : { ...freshCampaign, rankEligible: mode === "normal" && entryStage === 1 };
     stageEntryRef.current = createStageEntryCheckpoint(nextCampaign);
     storeCampaign(nextCampaign, true);
     const runtime = makeRuntime(nextCampaign);
@@ -2871,6 +2878,12 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
     discardActiveRun();
     const score = mudflatFinalScore({ catchScore: runtime.catchScore, caught: runtime.caught, elapsed: runtime.elapsed, bossCaught: runtime.bossCaught });
     if (score > best) { setBest(score); window.localStorage.setItem(BEST_KEY, String(score)); }
+    // 일반 원정 순위에 등록할 기록: 끝까지 마친 단계까지의 누적과, 쓰러진 순간의 레벨·활성 기술.
+    const endedCampaign = stageEntryRef.current ?? campaignRef.current;
+    setExpeditionOutcome(endedCampaign && runtime.mode === "normal" ? {
+      eligible: endedCampaign.rankEligible === true,
+      record: { ...mudflatExpeditionRecord({ ...endedCampaign, stage: runtime.stage }, { level: runtime.level, levels: runtime.skillInventory, activeSkills: runtime.activeSkills }), rescues: endedCampaign.rescues ?? 0 },
+    } : null);
     // The stage-entry checkpoint remains in memory for a paid rescue retry.
     window.localStorage.removeItem(CAMPAIGN_KEY);
     campaignRef.current = null;
@@ -2894,7 +2907,7 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
       coins: current.coins + autoSale.value + objective.bonus,
       level: runtime.level, xp: runtime.xp, nextXp: runtime.nextXp, levels: { ...runtime.skillInventory }, activeSkills: [...runtime.activeSkills], inventory: {}, lastHaul: autoSale.haul as CountMap, lastSaleValue: autoSale.value,
       equipment: withoutMosquitoRepellent(runtime.equipment),
-      totalScore: current.totalScore + score, lastBossCaught: runtime.bossCaught, gemsCollected: runtime.gemsCollected, digsCompleted: runtime.digsCompleted, lateRockFlips: runtime.lateRockFlips, hitByCrab: runtime.hitByCrab, hitByShrimp: runtime.hitByShrimp, hitByRock: runtime.hitByRock, hitByTide: runtime.hitByTide, hitByMosquito: runtime.hitByMosquito, hitByPufferfish: runtime.hitByPufferfish,
+      totalScore: current.totalScore + score, totalCaught: (current.totalCaught ?? 0) + runtime.caught, lastBossCaught: runtime.bossCaught, gemsCollected: runtime.gemsCollected, digsCompleted: runtime.digsCompleted, lateRockFlips: runtime.lateRockFlips, hitByCrab: runtime.hitByCrab, hitByShrimp: runtime.hitByShrimp, hitByRock: runtime.hitByRock, hitByTide: runtime.hitByTide, hitByMosquito: runtime.hitByMosquito, hitByPufferfish: runtime.hitByPufferfish,
       lastObjectiveLabel: objective.label, lastObjectiveComplete: objective.complete, lastObjectiveBonus: objective.bonus,
     };
     if (supervisorRef.current) {
@@ -5551,7 +5564,9 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
     const checkpoint = defeatRetryRef.current;
     if (screen !== "defeat" || !checkpoint) return;
     defeatRetryRef.current = null;
-    const { campaign: next, rescueCost } = createRescueRetryCampaign(checkpoint) as { campaign: Campaign; rescueCost: number };
+    const { campaign: rescued, rescueCost } = createRescueRetryCampaign(checkpoint) as { campaign: Campaign; rescueCost: number };
+    const next: Campaign = { ...rescued, rescues: (rescued.rescues ?? 0) + 1 };
+    setExpeditionOutcome(null);
     stageEntryRef.current = createStageEntryCheckpoint(next);
     const runtime: Runtime = makeRuntime(next);
     runtime.playerMessage = `구조 비용 ${rescueCost.toLocaleString()}C를 내고 다시 갯벌로 돌아왔습니다.`;
@@ -5563,6 +5578,7 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
   const reset = () => {
     supervisorRef.current = false;
     defeatRetryRef.current = null; stageEntryRef.current = null; dailyChallengeRef.current = null; runtimeRef.current = null; campaignRef.current = null;
+    setExpeditionOutcome(null);
     resetMovementInput(); setRunId(0); setExitOpen(false); setCampaign(null); setDailyResult(null); setDailyChallengeActive(false); setSupervisorActive(false); setSupervisorClears(0);
     setMode("normal"); setCharacterId(defaultCharacterId("normal")); setHud({ ...emptyHud, mode: "normal" }); setSelectedStage(1); setChoices([]); setSelectedSkillId(null); setScreen("setup");
   };
@@ -5723,6 +5739,7 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
         {mode === "normal" && <button className="ms-tutorial-start" type="button" onClick={beginWithTutorial}>튜토리얼부터 <span aria-hidden="true">→</span></button>}
         <button className="ms-seafood-guide-open" type="button" aria-label="해산물 도감 열기" onClick={() => setSeafoodGuideOpen(true)}>해산물 도감 <span aria-hidden="true">↗</span></button>
         <MudflatDailyChallengePanel onStart={beginDailyChallenge} hasActiveRun={Boolean(savedRun)} />
+        <MudflatExpeditionRankingPanel />
         {savedCampaign && !savedRun && <details className="ms-setup-details ms-saved-expedition">
           <summary><span><small>SAVED EXPEDITION</small><b>저장된 원정 이어하기</b></span><i>⌄</i></summary>
           <button type="button" className="ms-continue" onClick={continueCampaign}><span><b>{savedCampaign.stage}단계 정비 화면</b><em>{savedCampaign.coins.toLocaleString()}코인 · LV.{savedCampaign.level}</em></span><strong>→</strong></button>
@@ -5859,7 +5876,7 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
 
   if (screen === "defeat" && supervisorActive) return <main className="ms-shell ms-result defeat ms-supervisor-result"><MudflatTopbar onExit={onExit} /><section><img className="ms-defeat-art" src={MUDFLAT_DEFEAT_ART_SRC} width={MUDFLAT_DEFEAT_ART_WIDTH} height={MUDFLAT_DEFEAT_ART_HEIGHT} decoding="async" alt="갯벌에 쓰러진 해루질럿" /><small>SUPERVISOR RUN ENDED</small><h1>감독모드가 종료되었습니다</h1><p>실제 게임 판정으로 자동 플레이한 결과입니다. 일반 기록과 저장에는 반영되지 않았습니다.</p><div className="ms-result-grid"><span><small>종료 스테이지</small><b>{hud.stage}</b></span><span><small>완료 단계</small><b>{supervisorClears}</b></span><span><small>최종 레벨</small><b>{hud.level}</b></span><span><small>직접 사인</small><b>{supervisorDefeatReason}</b></span></div><div className="ms-result-actions"><button type="button" onClick={copySupervisorLog}>{supervisorLogCopyStatus || "플레이 로그 복사"}</button><button type="button" onClick={() => window.location.assign("/haeru-dev")}>개발 도구로 돌아가기</button><button type="button" onClick={reset}>해루질럿 메인</button></div></section></main>;
 
-  if (screen === "defeat") return <main className="ms-shell ms-result defeat"><MudflatTopbar onExit={onExit} /><section><img className="ms-defeat-art" src={MUDFLAT_DEFEAT_ART_SRC} width={MUDFLAT_DEFEAT_ART_WIDTH} height={MUDFLAT_DEFEAT_ART_HEIGHT} decoding="async" alt="갯벌에 쓰러진 해루질럿" /><small>EXPEDITION ENDED</small><h1><span>갯벌에서</span>{" "}<span>힘이 다했습니다</span></h1><p><span>갯벌에는 여러가지 위험이 도사리고 있습니다.</span><br /><span>절대로 자만하지 말고 안전한 해루질 하세요.</span></p><div className="ms-result-grid"><span><small>도전 스테이지</small><b>{hud.stage}</b></span><span><small>잡은 수</small><b>{hud.caught}</b></span><span><small>레벨</small><b>{hud.level}</b></span><span><small>대왕 박하지</small><b>{hud.bossCaught ? "포획" : "놓침"}</b></span></div><p className="ms-reentry-note">스테이지 진입 시점의 장비·기술·경험치로 복구됩니다.<br />보유 코인의 30%인 <strong>{defeatRescueCost.toLocaleString()}C</strong>가 구조 비용으로 차감됩니다.</p><div className="ms-result-actions"><button onClick={reset}>메인 화면으로</button><MudflatRetryButton onRetry={retryFromCheckpoint} onSecretRetry={retryFromCheckpoint}>{hud.stage === 9 ? "끝없는 물때 구조 재도전" : `${hud.stage}단계 구조 재도전`}</MudflatRetryButton></div></section></main>;
+  if (screen === "defeat") return <main className="ms-shell ms-result defeat"><MudflatTopbar onExit={onExit} /><section><img className="ms-defeat-art" src={MUDFLAT_DEFEAT_ART_SRC} width={MUDFLAT_DEFEAT_ART_WIDTH} height={MUDFLAT_DEFEAT_ART_HEIGHT} decoding="async" alt="갯벌에 쓰러진 해루질럿" /><small>EXPEDITION ENDED</small><h1><span>갯벌에서</span>{" "}<span>힘이 다했습니다</span></h1><p><span>갯벌에는 여러가지 위험이 도사리고 있습니다.</span><br /><span>절대로 자만하지 말고 안전한 해루질 하세요.</span></p><div className="ms-result-grid"><span><small>도전 스테이지</small><b>{hud.stage}</b></span><span><small>잡은 수</small><b>{hud.caught}</b></span><span><small>레벨</small><b>{hud.level}</b></span><span><small>대왕 박하지</small><b>{hud.bossCaught ? "포획" : "놓침"}</b></span></div>{expeditionOutcome && <MudflatExpeditionRecordPanel key={runId} outcome={expeditionOutcome} />}<p className="ms-reentry-note">스테이지 진입 시점의 장비·기술·경험치로 복구됩니다.<br />보유 코인의 30%인 <strong>{defeatRescueCost.toLocaleString()}C</strong>가 구조 비용으로 차감됩니다.</p><div className="ms-result-actions"><button onClick={reset}>메인 화면으로</button><MudflatRetryButton onRetry={retryFromCheckpoint} onSecretRetry={retryFromCheckpoint}>{hud.stage === 9 ? "끝없는 물때 구조 재도전" : `${hud.stage}단계 구조 재도전`}</MudflatRetryButton></div></section></main>;
 
   const hpWidth = Math.max(0, hud.hp / hud.maxHp * 100);
   const lumiLoadingLayer = <>

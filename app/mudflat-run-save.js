@@ -23,7 +23,10 @@ const campaignShape = (value) => record(value) && value.version === 1 && ["norma
   && (value.hitByRock === undefined || typeof value.hitByRock === "boolean")
   && (value.hitByTide === undefined || typeof value.hitByTide === "boolean")
   && (value.hitByMosquito === undefined || typeof value.hitByMosquito === "boolean")
-  && (value.hitByPufferfish === undefined || typeof value.hitByPufferfish === "boolean");
+  && (value.hitByPufferfish === undefined || typeof value.hitByPufferfish === "boolean")
+  && (value.rankEligible === undefined || typeof value.rankEligible === "boolean")
+  && (value.totalCaught === undefined || (Number.isInteger(value.totalCaught) && value.totalCaught >= 0))
+  && (value.rescues === undefined || (Number.isInteger(value.rescues) && value.rescues >= 0));
 const copyCampaign = (campaign) => ({ ...campaign, levels: { ...campaign.levels }, equipment: { ...campaign.equipment }, inventory: { ...campaign.inventory }, lastHaul: { ...campaign.lastHaul }, ...(Array.isArray(campaign.activeSkills) ? { activeSkills: [...campaign.activeSkills] } : {}) });
 const ENTITY_FIELDS = {
   creatures: "hp maxHp speed size xp score saltHit hitFlash phase age movementAngle movementClock",

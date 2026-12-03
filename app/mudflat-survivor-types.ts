@@ -77,4 +77,10 @@ export type Campaign = {
   lastObjectiveComplete?: boolean;
   lastObjectiveBonus?: number;
   pendingSkillDiscovery?: boolean;
+  /** 일반 원정 순위 등록 자격: 일반 모드에서 비밀 진입 없이 1단계부터 시작한 원정만 true. 구조 재도전·이어하기에도 유지된다. */
+  rankEligible?: boolean;
+  /** 끝까지 마친 단계에서 채집한 수의 원정 누적(순위 기록용). */
+  totalCaught?: number;
+  /** 이번 원정에서 구조 재도전한 횟수. */
+  rescues?: number;
 };

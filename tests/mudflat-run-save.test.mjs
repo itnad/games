@@ -505,3 +505,21 @@ test("a far creature's return countdown survives a live save round trip", () => 
   // 이 기능이 생기기 전의 저장(returnSeconds 없음)도 그대로 읽는다: 이어한 뒤 멀리 있으면 그때부터 5초를 센다.
   assert.equal(restored.runtime.creatures.find((creature) => creature.id === 12).returnSeconds, undefined);
 });
+
+test("live save carries the expedition ranking fields and rejects broken ones", () => {
+  const { campaign, runtime } = fixture("normal");
+  const ranked = { ...campaign, rankEligible: true, totalCaught: 412, rescues: 2 };
+  const restored = decodeMudflatRun(encodeMudflatRun(ranked, runtime, [], 1, Date.now(), ranked), makeRuntime);
+  assert.ok(restored);
+  assert.equal(restored.campaign.rankEligible, true);
+  assert.equal(restored.campaign.totalCaught, 412);
+  assert.equal(restored.campaign.rescues, 2);
+  assert.equal(restored.stageEntryCampaign.rankEligible, true);
+  // 예전 저장에는 필드가 없고, 그대로 받아 순위 등록 자격이 없는 원정으로 본다.
+  assert.ok(decodeMudflatRun(encodeMudflatRun(campaign, runtime), makeRuntime));
+  for (const [key, value] of [["rankEligible", "yes"], ["totalCaught", -1], ["rescues", 1.5]]) {
+    const broken = JSON.parse(encodeMudflatRun(ranked, runtime, [], 1, Date.now(), ranked));
+    broken.campaign[key] = value;
+    assert.equal(decodeMudflatRun(JSON.stringify(broken), makeRuntime), null, key);
+  }
+});

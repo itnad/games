@@ -274,3 +274,47 @@
 .ms-pause-skills span.is-stored{border-style:dashed;background:#f8f1e5}.ms-pause-skills span.is-stored i{background:#8d8378}.ms-pause-skills span.is-stored .ms-skill-kind{color:#5b534c;background:#efe7db}.ms-pause-skills span.is-stored em{color:#8d7b69}
 .ms-daily-yesterday summary em{margin:0 8px 0 auto;color:#1f594b;font-size:11px;font-style:normal;font-weight:900;white-space:nowrap}.ms-daily-ranking>p.ms-daily-yesterday-own{padding:0 12px 9px;color:#5b4d40;font-weight:800}
 .ms-daily-result-actions button:first-child{grid-column:1/-1}.ms-daily-result-actions button:disabled{opacity:.55;cursor:default}
+/* 일반 원정 순위(메인 화면)와 원정 기록 등록(쓰러짐 화면). 메인 카드는 오늘의 갯벌 카드 모양을 그대로 쓴다. */
+.ms-expedition-card .ms-daily-event-label{background:#2d6b5b}
+.ms-expedition-tabs{margin-top:11px;display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.ms-expedition-tabs button{min-height:40px;padding:5px 8px;display:grid;place-content:center;border:1px solid #deceb2;border-radius:12px;color:#5d5045;background:#fffdf8;font-size:12px;font-weight:900}
+.ms-expedition-tabs button small{color:inherit;font-size:9px;font-weight:700;opacity:.75}
+.ms-expedition-tabs button[aria-pressed="true"]{border-color:#24584d;color:#fff8e8;background:#24584d}
+.ms-expedition-own{grid-template-columns:auto 1fr}
+.ms-expedition-own small{grid-column:1/-1}
+.ms-expedition-list{margin:10px 0 0;padding:0;display:grid;gap:5px;list-style:none}
+.ms-expedition-list li{padding:8px 9px;display:grid;grid-template-columns:28px minmax(0,1fr) auto;column-gap:8px;row-gap:6px;align-items:center;border-radius:11px;background:#f7efdf}
+.ms-expedition-list li>em{width:26px;height:26px;display:grid;place-items:center;border-radius:50%;color:#fff;background:#6c655e;font-size:10px;font-style:normal;font-weight:900}
+.ms-expedition-list li.rank-1>em{color:#59401d;background:#ffd878}
+.ms-expedition-list li.rank-2>em{color:#4e4b48;background:#ddd9d0}
+.ms-expedition-list li.rank-3>em{color:#fff4e8;background:#ba7d58}
+.ms-expedition-list li>span{min-width:0;display:grid}
+.ms-expedition-list li>span b{overflow:hidden;font-size:12px;text-overflow:ellipsis;white-space:nowrap}
+.ms-expedition-list li>span small{color:#8b7866;font-size:10px}
+.ms-expedition-list li>strong{color:#1f594b;font-size:13px}
+.ms-expedition-list li>.ms-expedition-skills{grid-column:2/-1;margin:0}
+.ms-expedition-empty{margin:10px 0 0!important;color:#7f6d5d!important;font-size:12px!important}
+.ms-expedition-skills{margin:8px 0 0;padding:0;display:flex;flex-wrap:wrap;gap:4px;list-style:none}
+.ms-expedition-skills li{padding:3px 4px 3px 7px;display:inline-flex;align-items:center;gap:4px;border-radius:999px;color:#4f4136;background:#fffaf0;font-size:12px;font-weight:800;line-height:1.2}
+.ms-expedition-skills li b{min-width:18px;padding:1px 5px;border-radius:999px;color:#fff8e8;background:#2d6b5b;font-size:12px;text-align:center}
+.ms-expedition-skills.is-empty{color:#8b7866}
+.ms-expedition-record{margin:4px 0 12px;padding:14px;border:1px solid #fff2cf2e;border-radius:18px;text-align:left;background:#ffffff10}
+.ms-expedition-record>header{display:grid;gap:2px}
+.ms-expedition-record>header small{color:#ffc978;font-size:10px;font-weight:900;letter-spacing:.14em}
+.ms-expedition-record>header b{color:#fff8ea;font-size:16px}
+.ms-expedition-record-grid{margin-top:10px;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.ms-expedition-record-grid span{min-width:0;padding:8px 6px;display:grid;gap:2px;border-radius:12px;text-align:center;background:#0b181833}
+.ms-expedition-record-grid small{color:#c4b8a9;font-size:10px}
+.ms-expedition-record-grid b{overflow:hidden;color:#fff8ea;font-size:16px;text-overflow:ellipsis}
+.ms-expedition-record .ms-expedition-skills li{color:#f4ebde;background:#ffffff1c}
+.ms-expedition-record .ms-expedition-skills li b{color:#3f2e21;background:#ffd887}
+.ms-expedition-record .ms-expedition-skills.is-empty{color:#c4b8a9}
+.ms-expedition-entry{margin-top:11px}
+.ms-expedition-entry label{border-color:#fff2cf33;background:#ffffff14}
+.ms-expedition-entry label span{color:#ffc978}
+.ms-expedition-entry input{color:#fff8ea}
+.ms-expedition-entry button:disabled{color:#d6cbc7;background:#ffffff1f}
+.ms-expedition-note,.ms-expedition-rescues{margin:10px 0 0!important;color:#d6cbc7!important;font-size:12px!important;line-height:1.5!important}
+.ms-expedition-result{margin:10px 0 0!important;padding:9px 11px;display:grid;gap:3px;border-radius:12px;color:#3f2e21!important;background:#ffd887;font-size:13px!important;font-weight:900;line-height:1.4!important}
+.ms-expedition-result small{font-size:11px;font-weight:700}
+@media (max-width:420px){.ms-expedition-record-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}

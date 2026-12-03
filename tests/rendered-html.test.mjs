@@ -4410,7 +4410,8 @@ test("secret route entry sets only the requested skills and leaves ordinary star
   assert.match(route, /if \(mode === "normal"\) beginAtStage\(stage.stage, true\); else setSelectedStage\(stage.stage\)/);
   assert.doesNotMatch(route, /3초|비밀|길게 누르/);
   assert.match(source, /Math.min\(highestUnlockedStage, Math.floor\(stage\)\)/);
-  assert.match(source, /secretEntry \? withSecretExpeditionSkills\(freshCampaign\) : freshCampaign/);
+  // 일반 시작은 새 캠페인에 원정 순위 등록 자격 표시만 더한다(기술·장비는 그대로).
+  assert.match(source, /secretEntry \? withSecretExpeditionSkills\(freshCampaign\) : \{ \.\.\.freshCampaign, rankEligible: mode === "normal" && entryStage === 1 \}/);
   assert.match(source, /const begin = \(\) => beginAtStage\(selectedStage\)/);
   assert.match(source, /const beginWithTutorial = \(\) => beginAtStage\(1, false, true\)/);
 });
@@ -5035,4 +5036,39 @@ test("lets players choose and understand the Janggi bigjang rule", async () => {
   assert.doesNotMatch(source, /AI가 빅장 무승부를 청구했습니다/);
   assert.match(styles, /\.janggi-bigjang-setting/);
   assert.match(styles, /\.janggi-bigjang-explanation/);
+});
+
+test("Haerujilot normal expeditions register to weekly and all-time rankings only from a fresh stage-1 start", async () => {
+  const game = await readFile(new URL("../app/mudflat-survivor-game.tsx", import.meta.url), "utf8");
+  const panel = await readFile(new URL("../app/mudflat-expedition-ranking-panel.tsx", import.meta.url), "utf8");
+  const route = await readFile(new URL("../app/api/haeru-expedition/route.ts", import.meta.url), "utf8");
+  const schema = await readFile(new URL("../db/schema.ts", import.meta.url), "utf8");
+  const migration = await readFile(new URL("../drizzle/0005_mudflat_expedition_results.sql", import.meta.url), "utf8");
+  const styles = await readFile(new URL("../app/mudflat-survivor.css", import.meta.url), "utf8");
+  // 자격: 일반 모드·1단계·비밀 진입 아님. 개발 도구 런치는 항상 제외. 구조 재도전은 자격을 유지하고 횟수만 센다.
+  assert.match(game, /secretEntry \? withSecretExpeditionSkills\(freshCampaign\) : \{ \.\.\.freshCampaign, rankEligible: mode === "normal" && entryStage === 1 \}/);
+  assert.match(game, /pendingSkillDiscovery: false,\n\s*\/\/ 개발 도구로 시작한 원정은[^\n]*\n\s*rankEligible: false,/);
+  assert.match(game, /totalCaught: \(current\.totalCaught \?\? 0\) \+ runtime\.caught/);
+  assert.match(game, /const next: Campaign = \{ \.\.\.rescued, rescues: \(rescued\.rescues \?\? 0\) \+ 1 \};/);
+  assert.match(game, /rankEligible: value\.rankEligible === true/);
+  // 쓰러지면(일반 모드만) 끝낸 단계까지의 기록을 만들고, 감독모드·오늘의 갯벌은 그 전에 각자 끝난다.
+  assert.match(game, /setExpeditionOutcome\(endedCampaign && runtime\.mode === "normal" \? \{/);
+  assert.match(game, /mudflatExpeditionRecord\(\{ \.\.\.endedCampaign, stage: runtime\.stage \}/);
+  assert.match(game, /\{expeditionOutcome && <MudflatExpeditionRecordPanel key=\{runId\} outcome=\{expeditionOutcome\} \/>\}<p className="ms-reentry-note">/);
+  assert.match(game, /<MudflatDailyChallengePanel onStart=\{beginDailyChallenge\} hasActiveRun=\{Boolean\(savedRun\)\} \/>\n\s*<MudflatExpeditionRankingPanel \/>/);
+  // 등록 화면: 이름을 확정해 등록, 등록 뒤에는 이름을 바꿔 다시 등록할 수 있다. 자격이 없거나 0단계면 버튼이 없다.
+  assert.match(panel, /const canRegister = eligible && record\.clearedStages > 0;/);
+  assert.match(panel, /window\.localStorage\.setItem\(MUDFLAT_DAILY_NAME_KEY, normalizedName\)/);
+  assert.match(panel, /registeredName === normalizedName \? "등록 완료" : "이름 바꿔 등록"/);
+  assert.match(panel, /data-compact-text="true"/);
+  // 서버: 주간(KST 월요일)과 역대에 함께 반영, 정렬은 성공 단계 → 점수 → 채집 수 → 먼저 남긴 기록, 참가자 ID는 응답에서 뺀다.
+  assert.match(route, /const week = mudflatKstWeekStart\(\);/);
+  assert.match(route, /submitToPeriod\(week, participantId, displayName, validated\.record\)/);
+  assert.match(route, /submitToPeriod\(MUDFLAT_EXPEDITION_ALL_TIME, participantId, displayName, validated\.record\)/);
+  assert.match(route, /orderBy\(desc\(mudflatExpeditionResults\.clearedStages\), desc\(mudflatExpeditionResults\.score\), desc\(mudflatExpeditionResults\.caught\), asc\(mudflatExpeditionResults\.id\)\)/);
+  assert.match(route, /const \{ participantId: _hidden, skills, createdAt: _created, period: _period, \.\.\.rest \} = row;/);
+  assert.doesNotMatch(route, /payload\.period|payload\.week/, "기간은 서버가 정한다");
+  assert.match(schema, /uniqueIndex\("mudflat_expedition_results_period_participant_unique"\)\.on\(table\.period, table\.participantId\)/);
+  assert.match(migration, /CREATE TABLE `mudflat_expedition_results`/);
+  assert.match(styles, /\.ms-expedition-record\{/);
 });

@@ -236,9 +236,9 @@ Sites 기능을 지원하는 에이전트의 표준 절차:
 - Drizzle 설정: `drizzle.config.ts`
 - 마이그레이션: `drizzle/*.sql`
 - Worker 연결: `db/index.ts`, `worker/index.ts`
-- API 사용처: `app/api/game-suggestions/route.ts`, `app/api/haeru-daily/route.ts`, `app/api/baksal-daily/route.ts`, `app/api/stardraft-daily/route.ts`
+- API 사용처: `app/api/game-suggestions/route.ts`, `app/api/haeru-daily/route.ts`, `app/api/haeru-expedition/route.ts`, `app/api/baksal-daily/route.ts`, `app/api/stardraft-daily/route.ts`
 
-현재 D1의 테이블은 네 개입니다: 게임 추천 게시판(`game_suggestions`)과 오늘의 순위표 셋(`mudflat_daily_results` 해루질럿, `baksal_daily_results` 박살, `stardraft_daily_results` 스타드래프트). 게임의 진행 데이터(이어하기·전적)는 브라우저 `localStorage`에 있으므로 D1 장애가 게임 플레이 저장을 직접 지우지는 않습니다. D1이 없거나 테이블이 없으면 순위표와 게시판만 500으로 실패합니다.
+현재 D1의 테이블은 다섯 개입니다: 게임 추천 게시판(`game_suggestions`), 오늘의 순위표 셋(`mudflat_daily_results` 해루질럿, `baksal_daily_results` 박살, `stardraft_daily_results` 스타드래프트), 해루질럿 일반 원정 순위(`mudflat_expedition_results`). 게임의 진행 데이터(이어하기·전적)는 브라우저 `localStorage`에 있으므로 D1 장애가 게임 플레이 저장을 직접 지우지는 않습니다. D1이 없거나 테이블이 없으면 순위표와 게시판만 500으로 실패합니다.
 
 ### 4.2 변경 절차
 
