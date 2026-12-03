@@ -4823,6 +4823,27 @@ test("스타드래프트 메딕: 맞으면 치료를 이어 가며 물러나고,
   }
 });
 
+test("스타드래프트 근접 유닛: 목표 앞이 막히면 몸 둘레의 빈자리로 돌아 들어가 더 많이 닿는다", () => {
+  const battle = stwCreateScenario({ seed: 1, time: 900, placement: "clash", races: { player: "zerg", enemy: "terran" }, sides: {
+    player: { units: { zergling: 24 }, research: ["metabolic"] },
+    enemy: { units: { marine: 16 } },
+  } });
+  let reach = 0;
+  let samples = 0;
+  for (let tick = 0; tick < 900 && battle.units.some((unit) => unit.side === "player" && unit.hp > 0) && battle.units.some((unit) => unit.side === "enemy" && unit.hp > 0); tick += 1) {
+    stepStardraft(battle);
+    const lings = battle.units.filter((unit) => unit.side === "player" && unit.hp > 0);
+    const marines = battle.units.filter((unit) => unit.side === "enemy" && unit.hp > 0);
+    const close = lings.filter((unit) => marines.some((marine) => Math.hypot(marine.x - unit.x, marine.y - unit.y) < 6));
+    if (close.length < 4) continue;
+    samples += 1;
+    reach += close.filter((unit) => marines.some((marine) => Math.hypot(marine.x - unit.x, marine.y - unit.y) - marine.radius - unit.radius < 1.3)).length / close.length;
+  }
+  // 예전에는 목표 한가운데로 곧장 가서 해병 줄 앞에 절반(49%)만 닿고, 해병 16기 가운데 6기만 잡았다.
+  assert.ok(reach / samples > 0.55, `붙은 저글링 가운데 닿은 비율 ${(reach / samples * 100).toFixed(0)}%`);
+  assert.ok(battle.units.filter((unit) => unit.side === "enemy" && unit.hp > 0).length <= 8, "해병을 절반 넘게 잡는다");
+});
+
 test("stardraft medics stop healing and fall back when the army retreats", () => {
   const state = stwCreateScenario({ seed: 6, placement: "home", races: { player: "terran", enemy: "zerg" }, sides: { player: { units: { marine: 2, medic: 1 } }, enemy: { units: {} } } });
   // 메딕과 다친 해병을 앞(y 40)에 두고 집결지(본진 앞 77)로 물러나게 한다.
