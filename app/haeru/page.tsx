@@ -5,8 +5,8 @@ import { HaeruTitleSync } from "./haeru-title-sync";
 
 // 해루질럿 공식 링크(/haeru) 전용 공유 썸네일. 이 경로에서만 메타데이터를 바꾸고, 다른 게임(/[gameId])과
 // paperoid 메인(/)은 app/layout.tsx의 기본값을 그대로 쓴다. 크롤러는 JavaScript를 실행하지 않으므로
-// 서버가 보내는 HTML의 <head>에 바로 들어가도록 정적 metadata로 둔다. 이미지·주소는 공식 주소의 절대 URL이다
-// (layout의 metadataBase는 다른 호스트라 상대 경로를 쓰면 이미지가 엉뚱한 곳을 가리킨다).
+// 서버가 보내는 HTML의 <head>에 바로 들어가도록 정적 metadata로 둔다. 이미지·주소는 공식 주소의 절대 URL로
+// 적어 둔다(layout의 metadataBase와 같은 호스트. 운영 주소가 바뀌면 두 곳을 함께 고친다).
 const HAERU_SHARE_URL = "https://games.paperoid.workers.dev/haeru";
 const HAERU_SHARE_IMAGE = "https://games.paperoid.workers.dev/og-haeru.png";
 const HAERU_SHARE_TITLE = "해루질럿 – 갯벌에서 펼쳐지는 유쾌한 모험!";

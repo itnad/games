@@ -2,13 +2,13 @@
 
 여러 보드게임과 모바일 해루질 액션 게임 **해루질럿**을 제공하는 Vinext 기반 웹 애플리케이션입니다.
 
-- 운영 사이트: <https://games.itnadcom.chatgpt.site>
-- 독립 배포 사이트(자체 Cloudflare Workers): <https://games.itnadcom.workers.dev>
-- 해루질럿: <https://games.itnadcom.chatgpt.site/haeru>
+- 운영 사이트(자체 Cloudflare Workers): <https://games.paperoid.workers.dev>
+- 해루질럿: <https://games.paperoid.workers.dev/haeru>
+- 이전 주소(OpenAI Sites, 새 변경을 게시하지 않음): <https://games.itnadcom.chatgpt.site>
 - 해루질럿 내부 QA 도구: `/haeru-dev` (제목 화면의 게 그림을 1.5초 안에 4번 연속 터치해도 열림)
 - 원격 저장소: <https://github.com/itnad/games>
 
-운영 환경은 두 곳입니다. 기존 사이트는 OpenAI Sites가 관리하는 Cloudflare Workers이고, 독립 배포 사이트는 자체 Cloudflare 계정의 Worker로 `main`에 푸시될 때마다 Cloudflare가 직접 빌드해 배포합니다. 두 사이트는 데이터베이스(D1)가 따로라서 순위표와 추천 게시판이 따로 쌓입니다. 절차는 [배포·D1·복구 가이드](docs/deployment-and-recovery.md)에 있습니다.
+운영 사이트는 자체 Cloudflare 계정의 Worker로, `main`에 푸시될 때마다 Cloudflare가 직접 빌드해 배포합니다. 링크 공유용 메타태그(Open Graph·Twitter Card)의 주소도 이 호스트를 가리킵니다. 이전 사이트는 OpenAI Sites가 관리하는 별도 프로젝트이며 새 변경을 게시하지 않습니다. 두 사이트는 데이터베이스(D1)가 따로라서 순위표와 추천 게시판이 따로 쌓입니다. 절차는 [배포·D1·복구 가이드](docs/deployment-and-recovery.md)에 있습니다.
 
 ## 1. 신규 개발자 빠른 시작
 

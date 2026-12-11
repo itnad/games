@@ -22,7 +22,7 @@
 | `mudflat-lumi-*` | 루미 애니메이션·렌더링 |
 | `mudflat-dev-tools.tsx` | 로컬 저장 내보내기·복원, 고정 시드 프리셋, 감독모드 무작위·재현 시드 진입, 맞춤 원정 빌더 화면 |
 | `mudflat-dev-build.js` | 맞춤 원정 빌드 명세의 기본값·검증·캠페인 변환·시드 결정(순수 함수) |
-| `haeru/page.tsx`, `haeru/haeru-title-sync.tsx` | 공식 링크 `/haeru` 전용 경로. 화면은 `/[gameId]`와 같은 `Home`이고, 이 경로에서만 링크 공유용 메타데이터(제목·설명·Open Graph·Twitter Card, 썸네일 `public/og-haeru.png` 1200×630)를 서버 HTML `<head>`에 넣습니다. 이미지·주소는 `https://games.paperoid.workers.dev`의 절대 URL입니다(`layout.tsx`의 `metadataBase`는 다른 호스트). 메인과 다른 게임의 메타데이터는 `layout.tsx` 기본값 그대로이고, `/haeru`에서 앱 안 이동으로 벗어나면 `HaeruTitleSync`가 탭 제목을 기본값으로 되돌립니다 |
+| `haeru/page.tsx`, `haeru/haeru-title-sync.tsx` | 공식 링크 `/haeru` 전용 경로. 화면은 `/[gameId]`와 같은 `Home`이고, 이 경로에서만 링크 공유용 메타데이터(제목·설명·Open Graph·Twitter Card, 썸네일 `public/og-haeru.png` 1200×630)를 서버 HTML `<head>`에 넣습니다. 이미지·주소는 `https://games.paperoid.workers.dev`의 절대 URL입니다(`layout.tsx`의 `metadataBase`와 같은 호스트). 메인과 다른 게임의 메타데이터는 `layout.tsx` 기본값 그대로이고, `/haeru`에서 앱 안 이동으로 벗어나면 `HaeruTitleSync`가 탭 제목을 기본값으로 되돌립니다 |
 | `mudflat-daily-challenge.js` | 한국 표준시 기준 일일 단계·시드, 익명 이름 규칙, 공유 이미지 문구 |
 | `mudflat-daily-challenge-panel.tsx` | 오늘의 갯벌 진입, 통합 순위, 결과 화면(공유·이미지 저장) |
 | `mudflat-daily-share-card.ts` | 결과 공유 이미지(1080×1350 캔버스 → PNG). 문구는 `mudflat-daily-challenge.js`의 `mudflatDailyShareCard`가 정함 |

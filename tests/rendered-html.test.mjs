@@ -5054,7 +5054,10 @@ test("serves the Haerujilot share thumbnail meta tags only on /haeru without Jav
     const otherHead = otherHtml.slice(0, otherHtml.indexOf("</head>"));
     assert.match(otherHead, /<title>paperoid — AI 보드게임 아지트<\/title>/, path);
     assert.match(otherHead, /<meta property="og:title" content="paperoid — AI 보드게임 아지트"/, path);
-    assert.match(otherHead, /<meta property="og:image" content="[^"]*\/og\.png"/, path);
+    // 기본 썸네일도 예전 호스트가 아니라 현재 운영 호스트의 절대 주소다.
+    assert.match(otherHead, /<meta property="og:image" content="https:\/\/games\.paperoid\.workers\.dev\/og\.png"/, path);
+    assert.match(otherHead, /<meta name="twitter:image" content="https:\/\/games\.paperoid\.workers\.dev\/og\.png"/, path);
+    assert.doesNotMatch(otherHtml, /itnadcom\.chatgpt\.site|itnadcom\.workers\.dev/, path);
     assert.doesNotMatch(otherHtml, /og-haeru\.png|갯벌에서 펼쳐지는 유쾌한 모험/, path);
   }
 

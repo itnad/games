@@ -6,10 +6,10 @@
 
 | 방식 | 현재 상태 | 적합한 경우 |
 | --- | --- | --- |
-| OpenAI Sites 관리형 배포 | 현재 운영 방식 | 기존 `games.itnadcom.chatgpt.site` 주소와 Sites D1을 유지할 때 |
-| 자체 Cloudflare Workers 배포 | 2026-11-23부터 함께 운영: `https://games.itnadcom.workers.dev` (2.8절의 방식) | Codex/Sites 없이 GitHub 중심으로 독립 운영할 때 |
+| 자체 Cloudflare Workers 배포 | 현재 운영 방식: `https://games.paperoid.workers.dev` (2.8절의 방식. 2026-11-23에 `games.itnadcom.workers.dev`로 시작했고 지금 주소는 `paperoid` 하위주소) | Codex/Sites 없이 GitHub 중심으로 독립 운영할 때 |
+| OpenAI Sites 관리형 배포 | 이전 방식. 새 변경을 게시하지 않음 | 기존 `games.itnadcom.chatgpt.site` 주소와 Sites D1을 유지할 때 |
 
-두 방식은 서로 다른 프로젝트이고 지금은 둘 다 살아 있습니다. D1도 따로라서 순위표와 추천 게시판 내용이 사이트마다 따로 쌓입니다. 자체 Cloudflare 배포는 기존 `chatgpt.site` 주소나 Sites D1 데이터를 자동으로 이어받지 않습니다. 새 `workers.dev` 주소 또는 소유한 사용자 도메인을 사용하고, 필요한 데이터는 명시적으로 내보내고 가져옵니다.
+두 방식은 서로 다른 프로젝트입니다. D1도 따로라서 순위표와 추천 게시판 내용이 사이트마다 따로 쌓입니다. 자체 Cloudflare 배포는 기존 `chatgpt.site` 주소나 Sites D1 데이터를 자동으로 이어받지 않습니다. 새 `workers.dev` 주소 또는 소유한 사용자 도메인을 사용하고, 필요한 데이터는 명시적으로 내보내고 가져옵니다.
 
 ## 2. 자체 Cloudflare Workers에 독립 배포
 
@@ -196,7 +196,7 @@ Cloudflare 대시보드에서 GitHub 저장소를 연결하면 `main`에 푸시�
 
 ### 2.9 해루질럿 공식 링크 공유 썸네일 확인
 
-해루질럿 공식 링크 `https://games.paperoid.workers.dev/haeru`는 전용 경로(`app/haeru/page.tsx`)가 링크 공유용 메타태그를 서버 HTML에 넣습니다. 썸네일은 `public/og-haeru.png`(1200×630)이고, 메타태그의 이미지·주소는 이 호스트의 절대 URL로 고정돼 있습니다. 운영 주소가 바뀌면 `app/haeru/page.tsx`의 `HAERU_SHARE_URL`·`HAERU_SHARE_IMAGE`와 회귀 테스트를 함께 고칩니다.
+해루질럿 공식 링크 `https://games.paperoid.workers.dev/haeru`는 전용 경로(`app/haeru/page.tsx`)가 링크 공유용 메타태그를 서버 HTML에 넣습니다. 썸네일은 `public/og-haeru.png`(1200×630)이고, 메타태그의 이미지·주소는 이 호스트의 절대 URL로 고정돼 있습니다. 메인과 다른 게임의 기본 썸네일(`/og.png`)은 `app/layout.tsx`의 `metadataBase`가 같은 호스트로 풀어 줍니다. 운영 주소가 바뀌면 `app/layout.tsx`의 `metadataBase`, `app/haeru/page.tsx`의 `HAERU_SHARE_URL`·`HAERU_SHARE_IMAGE`, 회귀 테스트, README를 함께 고칩니다.
 
 배포 뒤에는 크롤러처럼 JavaScript 없이 확인합니다.
 
@@ -218,7 +218,7 @@ curl -sI https://games.paperoid.workers.dev/og-haeru.png
 
 - 프로젝트 ID: `.openai/hosting.json`의 `project_id`
 - D1 바인딩: `DB`
-- 운영 주소: `https://games.itnadcom.chatgpt.site`
+- Sites 주소(이전 주소): `https://games.itnadcom.chatgpt.site`
 - 공개 범위: 기존 설정을 조회하고 그대로 유지
 
 Sites 기능을 지원하는 에이전트의 표준 절차:

@@ -35,7 +35,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  metadataBase: new URL("https://games.itnadcom.chatgpt.site"),
+  metadataBase: new URL("https://games.paperoid.workers.dev"),
   title: "paperoid — AI 보드게임 아지트",
   description: "오목, 장기, 종이 던전, 10.00 등 검증된 보드게임·캐주얼 게임·RPG를 즐기는 paperoid 게임 아지트",
   icons: {
