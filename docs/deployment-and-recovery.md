@@ -194,6 +194,22 @@ Cloudflare 대시보드에서 GitHub 저장소를 연결하면 `main`에 푸시�
 - 로그의 `preview_urls` 경고는 판마다 미리보기 주소가 생긴다는 안내입니다. 끄려면 설정 파일에 `"preview_urls": false`를 넣습니다.
 - 빌드 기록과 다시 배포: Workers & Pages → `games` → Deployments. 설정 변경: Settings → Build.
 
+### 2.9 해루질럿 공식 링크 공유 썸네일 확인
+
+해루질럿 공식 링크 `https://games.paperoid.workers.dev/haeru`는 전용 경로(`app/haeru/page.tsx`)가 링크 공유용 메타태그를 서버 HTML에 넣습니다. 썸네일은 `public/og-haeru.png`(1200×630)이고, 메타태그의 이미지·주소는 이 호스트의 절대 URL로 고정돼 있습니다. 운영 주소가 바뀌면 `app/haeru/page.tsx`의 `HAERU_SHARE_URL`·`HAERU_SHARE_IMAGE`와 회귀 테스트를 함께 고칩니다.
+
+배포 뒤에는 크롤러처럼 JavaScript 없이 확인합니다.
+
+```bash
+curl -s -A "facebookexternalhit/1.1" https://games.paperoid.workers.dev/haeru | grep -oE '<title>[^<]*</title>|<meta (property|name)="(og|twitter):[^>]*>'
+```
+
+```bash
+curl -sI https://games.paperoid.workers.dev/og-haeru.png
+```
+
+첫 명령에 `og:title`·`og:description`·`og:image`·`twitter:card`(`summary_large_image`)·`twitter:image`가 보이고, 둘째 명령이 `200`과 `content-type: image/png`를 돌려주면 됩니다. 메신저·SNS는 미리보기를 오래 캐시하므로, 이미 공유한 적이 있는 주소는 각 서비스의 캐시 초기화 도구(카카오 공유 디버거, Facebook Sharing Debugger 등)로 다시 긁어야 새 썸네일이 보입니다.
+
 ## 3. 기존 OpenAI Sites에 저장하고 게시
 
 이 절차는 기존 주소를 유지하는 방법이며 Sites 프로젝트에 대한 소유자 또는 편집자 권한과 Sites 도구가 필요합니다. 일반 GitHub 권한만으로는 `chatgpt.site`에 게시할 수 없습니다.

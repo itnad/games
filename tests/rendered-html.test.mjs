@@ -5021,6 +5021,60 @@ test("keeps the Stark Rift playtest private from the home footer", async () => {
   assert.doesNotMatch(home, /스타크 리프트 개발 테스트/);
 });
 
+test("serves the Haerujilot share thumbnail meta tags only on /haeru without JavaScript", async () => {
+  const { createHash } = await import("node:crypto");
+  const title = "해루질럿 – 갯벌에서 펼쳐지는 유쾌한 모험!";
+  const description = "귀여운 해산물 채집 모험을 즐기며 갯벌의 생태와 바다의 위험성을 알아가는 AI 개발 게임.";
+  const image = "https://games.paperoid.workers.dev/og-haeru.png";
+  const response = await render("/haeru");
+  assert.equal(response.status, 200);
+  const html = await response.text();
+  // 크롤러는 스크립트를 실행하지 않으므로 서버가 보낸 HTML의 <head> 안에 있어야 한다.
+  const head = html.slice(0, html.indexOf("</head>"));
+  const meta = (attribute, key) => head.match(new RegExp(`<meta ${attribute}="${key}" content="([^"]*)"`))?.[1];
+  assert.match(head, new RegExp(`<title>${title}</title>`));
+  assert.equal(meta("name", "description"), description);
+  assert.equal(meta("property", "og:title"), title);
+  assert.equal(meta("property", "og:description"), description);
+  assert.equal(meta("property", "og:type"), "website");
+  assert.equal(meta("property", "og:url"), "https://games.paperoid.workers.dev/haeru");
+  assert.equal(meta("property", "og:image"), image);
+  assert.equal(meta("property", "og:image:width"), "1200");
+  assert.equal(meta("property", "og:image:height"), "630");
+  assert.equal(meta("property", "og:image:type"), "image/png");
+  assert.equal(meta("name", "twitter:card"), "summary_large_image");
+  assert.equal(meta("name", "twitter:title"), title);
+  assert.equal(meta("name", "twitter:description"), description);
+  assert.equal(meta("name", "twitter:image"), image);
+  assert.equal([...head.matchAll(/<meta property="og:image" /g)].length, 1);
+
+  // 메인과 다른 게임은 paperoid 기본 썸네일 그대로다.
+  for (const path of ["/", "/gomoku", "/mudflat-survivor"]) {
+    const otherHtml = await (await render(path)).text();
+    const otherHead = otherHtml.slice(0, otherHtml.indexOf("</head>"));
+    assert.match(otherHead, /<title>paperoid — AI 보드게임 아지트<\/title>/, path);
+    assert.match(otherHead, /<meta property="og:title" content="paperoid — AI 보드게임 아지트"/, path);
+    assert.match(otherHead, /<meta property="og:image" content="[^"]*\/og\.png"/, path);
+    assert.doesNotMatch(otherHtml, /og-haeru\.png|갯벌에서 펼쳐지는 유쾌한 모험/, path);
+  }
+
+  // 썸네일은 받은 원본 그대로(1200×630 PNG)다. 다시 저장하거나 고치면 해시가 달라진다.
+  const png = await readFile(new URL("../public/og-haeru.png", import.meta.url));
+  assert.deepEqual([...png.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  assert.equal(png.readUInt32BE(16), 1200);
+  assert.equal(png.readUInt32BE(20), 630);
+  assert.equal(createHash("sha256").update(png).digest("hex"), "675462b4a0b734cd9f16ddd5018f82a38a4c06a536b57ab07bd960a17e4b45b2");
+  const built = await readFile(new URL("../dist/client/og-haeru.png", import.meta.url));
+  assert.ok(built.equals(png));
+
+  // /haeru 전용 경로는 같은 화면(Home)을 그리고, 앱 안에서 다른 화면으로 옮기면 탭 제목을 기본값으로 되돌린다.
+  const route = await readFile(new URL("../app/haeru/page.tsx", import.meta.url), "utf8");
+  const sync = await readFile(new URL("../app/haeru/haeru-title-sync.tsx", import.meta.url), "utf8");
+  assert.match(route, /<Home \/>/);
+  assert.match(route, /<HaeruTitleSync haeruTitle=\{HAERU_SHARE_TITLE\} defaultTitle=\{DEFAULT_TITLE\} \/>/);
+  assert.match(sync, /const title = onHaeru \? haeruTitle : defaultTitle;/);
+});
+
 test("lets players choose and understand the Janggi bigjang rule", async () => {
   const source = await readFile(new URL("../app/janggi-game.tsx", import.meta.url), "utf8");
   const styles = await readFile(new URL("../app/globals.css", import.meta.url), "utf8");
