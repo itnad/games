@@ -1320,7 +1320,9 @@ function HomeContent({
   onActiveGameChange: (game: GameId | null) => void;
   requestedGameId?: string;
 }) {
-  const [activeGame, setActiveGame] = useState<GameId | null>(null);
+  // 전용 경로(/haeru)는 열 게임을 서버가 이미 안다. 처음부터 그 게임으로 그려야 스크립트를 내려받는 동안
+  // 메인 목록이 먼저 보이지 않는다. 경로 값이 없는 나머지 경로는 전처럼 메인에서 시작해 브라우저 주소로 연다.
+  const [activeGame, setActiveGame] = useState<GameId | null>(() => publicGameIdFromPath(requestedGameId));
   const [category, setCategory] = useState<Category>("전체");
   const [homeCategory, setHomeCategory] = useState<Category>("전체");
   const [query, setQuery] = useState("");

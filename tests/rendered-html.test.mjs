@@ -5047,6 +5047,12 @@ test("serves the Haerujilot share thumbnail meta tags only on /haeru without Jav
   assert.equal(meta("name", "twitter:description"), description);
   assert.equal(meta("name", "twitter:image"), image);
   assert.equal([...head.matchAll(/<meta property="og:image" /g)].length, 1);
+  // 서버가 보내는 첫 화면부터 해루질럿이다. 스크립트를 내려받는 동안 paperoid 메인 목록이 먼저 보이면
+  // 공식 링크를 누른 사람이 메인으로 온 것처럼 보인다.
+  const body = html.slice(html.indexOf("<body"));
+  assert.match(body, /class="ms-shell/);
+  assert.match(body, /data-game-id="mudflat-survivor"/);
+  assert.doesNotMatch(body, /인기 추천/);
 
   // 메인과 다른 게임은 paperoid 기본 썸네일 그대로다.
   for (const path of ["/", "/gomoku", "/mudflat-survivor"]) {
@@ -5059,6 +5065,9 @@ test("serves the Haerujilot share thumbnail meta tags only on /haeru without Jav
     assert.match(otherHead, /<meta name="twitter:image" content="https:\/\/games\.paperoid\.workers\.dev\/og\.png"/, path);
     assert.doesNotMatch(otherHtml, /itnadcom\.chatgpt\.site|itnadcom\.workers\.dev/, path);
     assert.doesNotMatch(otherHtml, /og-haeru\.png|갯벌에서 펼쳐지는 유쾌한 모험/, path);
+    // 다른 경로의 서버 첫 화면은 전처럼 메인 목록이다(게임은 브라우저에서 주소를 읽어 연다).
+    assert.match(otherHtml, /인기 추천/, path);
+    assert.doesNotMatch(otherHtml, /class="ms-shell/, path);
   }
 
   // 썸네일은 받은 원본 그대로(1200×630 PNG)다. 다시 저장하거나 고치면 해시가 달라진다.
@@ -5073,7 +5082,9 @@ test("serves the Haerujilot share thumbnail meta tags only on /haeru without Jav
   // /haeru 전용 경로는 같은 화면(Home)을 그리고, 앱 안에서 다른 화면으로 옮기면 탭 제목을 기본값으로 되돌린다.
   const route = await readFile(new URL("../app/haeru/page.tsx", import.meta.url), "utf8");
   const sync = await readFile(new URL("../app/haeru/haeru-title-sync.tsx", import.meta.url), "utf8");
-  assert.match(route, /<Home \/>/);
+  assert.match(route, /<Home requestedGameId="haeru" \/>/);
+  const pageSource = await readFile(new URL("../app/page.tsx", import.meta.url), "utf8");
+  assert.match(pageSource, /useState<GameId \| null>\(\(\) => publicGameIdFromPath\(requestedGameId\)\)/);
   assert.match(route, /<HaeruTitleSync haeruTitle=\{HAERU_SHARE_TITLE\} defaultTitle=\{DEFAULT_TITLE\} \/>/);
   assert.match(sync, /const title = onHaeru \? haeruTitle : defaultTitle;/);
 });

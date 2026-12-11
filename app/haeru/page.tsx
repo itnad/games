@@ -37,9 +37,10 @@ export const metadata: Metadata = {
 const DEFAULT_TITLE = typeof rootMetadata.title === "string" ? rootMetadata.title : "";
 
 export default function HaeruPage() {
-  // 화면은 /[gameId]와 같다. Home이 브라우저 경로(/haeru)를 읽어 해루질럿을 연다.
+  // 화면은 /[gameId]와 같은 Home이다. 열 게임을 넘겨 서버가 보내는 첫 화면부터 해루질럿이 되게 한다
+  // (넘기지 않으면 스크립트를 다 받을 때까지 paperoid 메인 목록이 먼저 보인다).
   return <>
     <HaeruTitleSync haeruTitle={HAERU_SHARE_TITLE} defaultTitle={DEFAULT_TITLE} />
-    <Home />
+    <Home requestedGameId="haeru" />
   </>;
 }
