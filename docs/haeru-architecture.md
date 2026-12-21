@@ -26,7 +26,7 @@
 | `mudflat-daily-challenge.js` | 한국 표준시 기준 일일 단계·시드, 익명 이름 규칙, 공유 이미지 문구 |
 | `mudflat-daily-challenge-panel.tsx` | 오늘의 갯벌 진입, 통합 순위, 결과 화면(공유·이미지 저장) |
 | `mudflat-daily-share-card.ts` | 결과 공유 이미지(1080×1350 캔버스 → PNG). 문구는 `mudflat-daily-challenge.js`의 `mudflatDailyShareCard`가 정함 |
-| `mudflat-expedition-ranking.js` | 일반 원정 순위 규칙: KST 주 시작일(`mudflatKstWeekStart`), 쓰러진 원정의 기록 생성(`mudflatExpeditionRecord`), 정렬 비교, 기술 목록·수치 상한 검증(`validateMudflatExpeditionRecord`) |
+| `mudflat-expedition-ranking.js` | 일반 원정 순위 규칙: KST 주 시작일(`mudflatKstWeekStart`), 쓰러진 원정의 기록 생성(`mudflatExpeditionRecord`), 정렬 비교, 기록 형식 검증(`validateMudflatExpeditionRecord`: 정수 여부·기술 목록만 확인하고 점수·채집 수 크기는 제한하지 않음) |
 | `mudflat-expedition-ranking-panel.tsx` | 메인 화면 `일반 원정 순위` 카드(주간·역대 탭)와 쓰러짐 화면 `이번 원정 기록` 등록 패널 |
 | `api/haeru-expedition/route.ts` | 원정 순위 조회·등록. 기간(이번 주 KST 월요일 날짜·`all`)은 서버가 정하고, 등록 한 번에 두 기간을 모두 반영합니다. 같은 참가자 ID면 더 좋은 기록일 때 교체, 아니면 이름만 갱신합니다. 감독모드 등록은 결과 화면마다 새로 만든 참가자 ID(`createMudflatParticipantId`)와 `supervised` 표시로 오므로 매번 새 행이 됩니다. 내 순위는 앞선 기록 수 + 1, `players`는 기간의 행 수입니다. 응답에는 참가자 ID와 `supervised`를 싣지 않아 순위에서는 구분되지 않습니다 |
 | `indexed-png.js` | 캔버스 픽셀을 256색 팔레트로 줄여 8비트 인덱스 PNG로 인코딩(`CompressionStream` 없으면 캔버스 기본 PNG로 대체) |

@@ -9,10 +9,9 @@ import {
   validMudflatDailyParticipantId,
 } from "../../mudflat-daily-challenge.js";
 
-const MAX_SCORE = 5_000_000;
-const MAX_CAUGHT = 500;
-const MAX_ELAPSED = 3_600;
-const MAX_HP = 2_000;
+// 점수·채집 수·시간·체력은 게임 안 상한(조과통 용량 등)을 서버가 추정해 막지 않는다. 추정이 실제보다 낮으면
+// 정상 기록이 거절되기 때문이다(예전 채집 상한 500은 오늘의 갯벌 조과통 용량 1,700보다 낮았다). 저장할 수 있는 정수인지만 확인한다.
+const MAX_RECORD_VALUE = 999_999_999;
 
 function errorMessage(error: unknown) {
   const message = error instanceof Error ? error.message : "오늘의 갯벌 기록을 불러오지 못했습니다.";
@@ -126,10 +125,10 @@ export async function POST(request: Request) {
     const displayName = normalizeMudflatDailyName(payload.displayName);
     const stage = integerInRange(payload.stage, 1, 9);
     const seed = integerInRange(payload.seed, 1, 0xffffffff);
-    const score = integerInRange(payload.score, 0, MAX_SCORE);
-    const caught = integerInRange(payload.caught, 0, MAX_CAUGHT);
-    const elapsed = integerInRange(payload.elapsed, 0, MAX_ELAPSED);
-    const remainingHp = integerInRange(payload.remainingHp, 0, MAX_HP);
+    const score = integerInRange(payload.score, 0, MAX_RECORD_VALUE);
+    const caught = integerInRange(payload.caught, 0, MAX_RECORD_VALUE);
+    const elapsed = integerInRange(payload.elapsed, 0, MAX_RECORD_VALUE);
+    const remainingHp = integerInRange(payload.remainingHp, 0, MAX_RECORD_VALUE);
     const completed = payload.completed === true;
     const bossCaught = payload.bossCaught === true;
 
@@ -140,7 +139,7 @@ export async function POST(request: Request) {
       return Response.json({ error: "오늘의 갯벌 조건과 일치하지 않는 기록입니다." }, { status: 400 });
     }
     if (score === null || caught === null || elapsed === null || remainingHp === null) {
-      return Response.json({ error: "기록 수치가 허용 범위를 벗어났습니다." }, { status: 400 });
+      return Response.json({ error: "기록 수치가 올바른 숫자가 아닙니다." }, { status: 400 });
     }
 
     const candidate = {

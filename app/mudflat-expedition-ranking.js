@@ -5,11 +5,9 @@ import { MUDFLAT_FIXED_GENERAL_SKILL_IDS, MUDFLAT_GENERAL_UPGRADES } from "./mud
 export const MUDFLAT_EXPEDITION_ALL_TIME = "all";
 export const MUDFLAT_EXPEDITION_MAX_SKILLS = 6;
 export const MUDFLAT_EXPEDITION_MAX_STAGES = 500;
-// 한 단계에서 낼 수 있는 점수·채집 수의 넉넉한 상한(수납 한도 500마리 × 최고 생물 점수 + 시간·대왕 박하지 보너스보다 큼).
-export const MUDFLAT_EXPEDITION_SCORE_PER_STAGE = 80_000;
-export const MUDFLAT_EXPEDITION_CAUGHT_PER_STAGE = 600;
-export const MUDFLAT_EXPEDITION_MAX_LEVEL = 999;
-export const MUDFLAT_EXPEDITION_MAX_RESCUES = 1_000;
+// 점수·채집 수·레벨·구조 횟수는 게임 안 상한(조과통 강화 등)이 계속 바뀌므로 서버가 "나올 수 있는 값"을 추정해 막지 않는다.
+// 추정이 실제보다 낮으면 정상 기록이 거절되기 때문이다. 저장할 수 있는 정수인지만 확인한다.
+export const MUDFLAT_EXPEDITION_MAX_VALUE = 999_999_999;
 
 const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -104,19 +102,20 @@ function integerInRange(value, minimum, maximum) {
 }
 
 /**
- * 서버가 받는 기록 검증. 성공 단계에 비해 점수·채집 수가 지나치게 크면 거절한다.
+ * 서버가 받는 기록 검증. 형식(정수·범위 안의 단계·일반 모드 선택 기술)만 확인하고, 점수·채집 수의 크기는 제한하지 않는다.
  * supervised는 AI 감독모드 원정 기록(등록마다 새 참가자 ID로 올라가며, 순위에서는 직접 플레이와 똑같이 보인다).
  * @returns {{ record: { clearedStages: number, score: number, caught: number, level: number, skills: { id: string, level: number }[], rescues: number, supervised: boolean } } | { error: string }}
  */
 export function validateMudflatExpeditionRecord(payload) {
   const clearedStages = integerInRange(payload?.clearedStages, 1, MUDFLAT_EXPEDITION_MAX_STAGES);
   if (clearedStages === null) return { error: "1단계 이상 성공한 원정만 등록할 수 있습니다." };
-  const score = integerInRange(payload.score, 0, clearedStages * MUDFLAT_EXPEDITION_SCORE_PER_STAGE);
-  const caught = integerInRange(payload.caught, 0, clearedStages * MUDFLAT_EXPEDITION_CAUGHT_PER_STAGE);
-  const level = integerInRange(payload.level, 1, MUDFLAT_EXPEDITION_MAX_LEVEL);
-  const rescues = integerInRange(payload.rescues ?? 0, 0, MUDFLAT_EXPEDITION_MAX_RESCUES);
+  const score = integerInRange(payload.score, 0, MUDFLAT_EXPEDITION_MAX_VALUE);
+  const caught = integerInRange(payload.caught, 0, MUDFLAT_EXPEDITION_MAX_VALUE);
+  const level = integerInRange(payload.level, 1, MUDFLAT_EXPEDITION_MAX_VALUE);
+  const rescues = integerInRange(payload.rescues ?? 0, 0, MUDFLAT_EXPEDITION_MAX_VALUE);
   const skills = normalizeMudflatExpeditionSkills(payload.skills);
-  if (score === null || caught === null || level === null || rescues === null || skills === null) return { error: "기록 수치가 허용 범위를 벗어났습니다." };
+  if (score === null || caught === null || level === null || rescues === null) return { error: "기록 수치가 올바른 숫자가 아닙니다." };
+  if (skills === null) return { error: "기록의 채집기술 목록이 올바르지 않습니다." };
   return { record: { clearedStages, score, caught, level, skills, rescues, supervised: payload.supervised === true } };
 }
 

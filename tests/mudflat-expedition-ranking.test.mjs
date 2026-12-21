@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  MUDFLAT_EXPEDITION_SCORE_PER_STAGE,
+  MUDFLAT_EXPEDITION_MAX_VALUE,
   mudflatExpeditionRecord,
   mudflatExpeditionRecordIsBetter,
   mudflatIsFreshExpeditionStart,
@@ -53,17 +53,22 @@ test("skill sets accept up to six distinct selectable skills within their max le
   assert.deepEqual(parseMudflatExpeditionSkills("{broken"), []);
 });
 
-test("the server rejects records that are impossible for the cleared stages", () => {
+test("the server checks only the format of a record and never rejects large hauls", () => {
   const valid = { clearedStages: 3, score: 30000, caught: 400, level: 20, skills: [{ id: "net", level: 2 }] };
   assert.deepEqual(validateMudflatExpeditionRecord(valid), { record: { ...valid, rescues: 0, supervised: false } });
   assert.equal(validateMudflatExpeditionRecord({ ...valid, supervised: true }).record.supervised, true);
   assert.equal(validateMudflatExpeditionRecord({ ...valid, supervised: "yes" }).record.supervised, false);
   assert.match(validateMudflatExpeditionRecord({ ...valid, clearedStages: 0 }).error, /1단계 이상/);
-  assert.ok("error" in validateMudflatExpeditionRecord({ ...valid, score: 3 * MUDFLAT_EXPEDITION_SCORE_PER_STAGE + 1 }));
-  assert.ok("error" in validateMudflatExpeditionRecord({ ...valid, caught: 3 * 600 + 1 }));
+  // 조과통을 끝까지 강화하면 한 단계에 3,800마리까지 담는다. 예전 상한(단계당 600마리·80,000점)은 이런 정상 기록을 거절했다.
+  const bigHaul = { ...valid, score: 3 * 400_000, caught: 3 * 3800, level: 1200, rescues: 1500 };
+  assert.deepEqual(validateMudflatExpeditionRecord(bigHaul), { record: { ...bigHaul, supervised: false } });
+  assert.ok("error" in validateMudflatExpeditionRecord({ ...valid, score: MUDFLAT_EXPEDITION_MAX_VALUE + 1 }));
+  assert.ok("error" in validateMudflatExpeditionRecord({ ...valid, caught: -1 }));
+  assert.ok("error" in validateMudflatExpeditionRecord({ ...valid, caught: "많이" }));
   assert.ok("error" in validateMudflatExpeditionRecord({ ...valid, level: 0 }));
   assert.ok("error" in validateMudflatExpeditionRecord({ ...valid, score: 1.5 }));
-  assert.ok("error" in validateMudflatExpeditionRecord({ ...valid, skills: [{ id: "digging", level: 1 }] }));
+  assert.match(validateMudflatExpeditionRecord({ ...valid, score: 1.5 }).error, /올바른 숫자가 아닙니다/);
+  assert.match(validateMudflatExpeditionRecord({ ...valid, skills: [{ id: "digging", level: 1 }] }).error, /채집기술 목록/);
   assert.ok("error" in validateMudflatExpeditionRecord({ ...valid, rescues: -1 }));
 });
 
