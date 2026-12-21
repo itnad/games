@@ -6,6 +6,7 @@ import { drawLumiGatherer, loadLumiArt } from "./mudflat-lumi-renderer";
 import { GameObjectiveGuide } from "./game-objective-guide";
 import { PAPEROID_BUILD_ID } from "./app-version";
 import { MudflatDailyChallengePanel, MudflatDailyResultPanel, submitMudflatDailyResult, type MudflatDailyResult, type MudflatDailyStart } from "./mudflat-daily-challenge-panel";
+import { MUDFLAT_SHARE_SCENE_HEIGHT, MUDFLAT_SHARE_SCENE_WIDTH, captureMudflatShareScene, type MudflatShareScene } from "./mudflat-daily-share-card";
 import { MudflatExpeditionRankingPanel, MudflatExpeditionRecordPanel, type MudflatExpeditionOutcome } from "./mudflat-expedition-ranking-panel";
 import { mudflatExpeditionRecord, mudflatIsFreshExpeditionStart } from "./mudflat-expedition-ranking.js";
 import { MudflatHoldButton, MudflatRetryButton } from "./mudflat-retry-button";
@@ -2427,6 +2428,10 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
   const [seafoodGuideOpen, setSeafoodGuideOpen] = useState(false);
   const [lumiLoadStatus, setLumiLoadStatus] = useState<"loading" | "ready" | "error">("loading");
   const [dailyResult, setDailyResult] = useState<MudflatDailyResult | null>(null);
+  // 오늘의 갯벌 공유 이미지에 넣을 게임 장면. 원정 중에는 화면에 생물이 가장 많았던 순간을 dailyPeakSceneRef에 잡아 두고,
+  // 원정이 끝날 때 쓸 장면(쓰러진 판은 마지막 화면, 귀환한 판은 가장 북적였던 순간)을 dailyScene으로 넘긴다.
+  const [dailyScene, setDailyScene] = useState<MudflatShareScene | null>(null);
+  const dailyPeakSceneRef = useRef<{ canvas: HTMLCanvasElement | null; count: number }>({ canvas: null, count: 0 });
   const [expeditionOutcome, setExpeditionOutcome] = useState<MudflatExpeditionOutcome | null>(null);
   const [dailyChallengeActive, setDailyChallengeActive] = useState(false);
   const [pearlCelebration, setPearlCelebration] = useState<number | null>(null);
@@ -2799,7 +2804,7 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
     stageEntryRef.current = null;
     dailyChallengeRef.current = challenge;
     setDailyChallengeActive(true);
-    setDailyResult(null);
+    setDailyResult(null); setDailyScene(null); dailyPeakSceneRef.current = { canvas: null, count: 0 };
     const baseCampaign = createCampaign("beginner", "normal", challenge.stage);
     const dailyCampaign: Campaign = {
       ...baseCampaign,
@@ -2847,6 +2852,12 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
     const challenge = dailyChallengeRef.current;
     if (!challenge) return false;
     runtime.ended = true; runtime.paused = true; snapshot(runtime);
+    // 공유 이미지 장면: 쓰러졌거나 도중에 나간 판은 지금 화면을, 귀환한 판은 가장 북적였던 순간을 쓴다(없으면 지금 화면).
+    const peakScene = dailyPeakSceneRef.current.canvas;
+    const lastScene = completed && peakScene ? null : captureMudflatShareScene(canvasRef.current);
+    setDailyScene(lastScene ? { canvas: lastScene, kind: !completed && runtime.deathClock !== undefined ? "defeat" : "last" }
+      : peakScene ? { canvas: peakScene, kind: "peak" } : null);
+    dailyPeakSceneRef.current = { canvas: null, count: 0 };
     const result: MudflatDailyResult = {
       ...challenge,
       completed,
@@ -2955,6 +2966,10 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
     let animation = 0;
     let previous = performance.now();
     let hudClock = 0;
+    // 오늘의 갯벌 공유 이미지용: 이번 프레임에 공유 장면 칸(화면 가운데를 잘라 낸 부분) 안에 그린 생물 수와,
+    // 마지막으로 장면을 잡은 뒤 흐른 시간.
+    let visibleCreatureCount = 0;
+    let peakSceneClock = 1;
     let supervisorTelemetryClock = 0;
     let supervisorMotionClock = 2;
     let supervisorMotionPoint = { x: runtime.player.x, y: runtime.player.y };
@@ -4862,6 +4877,9 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
     };
 
     const draw = (width: number, height: number) => {
+      visibleCreatureCount = 0;
+      const sceneScale = Math.max(MUDFLAT_SHARE_SCENE_WIDTH / width, MUDFLAT_SHARE_SCENE_HEIGHT / height);
+      const sceneHalfWidth = MUDFLAT_SHARE_SCENE_WIDTH / sceneScale / 2; const sceneHalfHeight = MUDFLAT_SHARE_SCENE_HEIGHT / sceneScale / 2;
       const inBaseCamp = runtime.baseCampGuideShown && isInsideBaseCamp(runtime.player, runtime.baseCamp, runtime.stage);
       const actionTime = runtimeActionTime(runtime);
       const tutorialActive = firstMoveGuideActive(runtime);
@@ -4996,6 +5014,7 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
       for (const creature of runtime.creatures) {
         const visibility = creatureRevealStrength(creature);
         const point = screenPoint(creature); if (visibility <= 0 || point.x < -70 || point.y < -70 || point.x > width + 70 || point.y > height + 70) continue;
+        if (Math.abs(point.x - width / 2) <= sceneHalfWidth && Math.abs(point.y - height / 2) <= sceneHalfHeight) visibleCreatureCount += 1;
         if ((creature.knockbackLife ?? 0) > 0 && !((creature.knockbackDelay ?? 0) > 0)) drawKnockbackWind(context, point.x, point.y, creature.size, creature.knockbackX ?? 0, creature.knockbackY ?? 0, creature.knockbackLife ?? 0, actionTime + creature.id);
         const slowRemaining = creature.slowUntil !== undefined ? creature.slowUntil - runtime.elapsed : 0;
         if (slowRemaining > 0 && (creature.slowFactor ?? 0) > 0) drawFrostMark(context, point.x, point.y, creature.size, (creature.slowFactor ?? 0) >= 1, slowRemaining, actionTime);
@@ -5304,6 +5323,16 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
       }
       update(runtime.deathClock !== undefined ? dt * DEATH_SLOW_MOTION : dt, size.width, size.height); draw(size.width, size.height); hudClock += dt;
       if (hudClock >= .1) { hudClock = 0; snapshot(runtime); }
+      // 오늘의 갯벌: 화면에 생물이 가장 많았던 순간을 공유 이미지용으로 잡아 둔다. 기록을 넘을 때만, 많아야 1초에 한 번
+      // 캔버스를 한 장 복사하므로 부담이 없다. 쓰러지는 연출 중에는 잡지 않는다(쓰러진 판은 마지막 화면을 쓴다).
+      if (dailyChallengeRef.current && runtime.deathClock === undefined && !runtime.paused) {
+        peakSceneClock += dt;
+        const peak = dailyPeakSceneRef.current;
+        if (peakSceneClock >= 1 && visibleCreatureCount > peak.count) {
+          const captured = captureMudflatShareScene(canvas, peak.canvas);
+          if (captured) { dailyPeakSceneRef.current = { canvas: captured, count: visibleCreatureCount }; peakSceneClock = 0; }
+        }
+      }
       animation = requestAnimationFrame(loop);
     };
     animation = requestAnimationFrame(loop);
@@ -5600,7 +5629,7 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
     supervisorRef.current = false;
     defeatRetryRef.current = null; stageEntryRef.current = null; dailyChallengeRef.current = null; runtimeRef.current = null; campaignRef.current = null;
     setExpeditionOutcome(null);
-    resetMovementInput(); setRunId(0); setExitOpen(false); setCampaign(null); setDailyResult(null); setDailyChallengeActive(false); setSupervisorActive(false); setSupervisorClears(0);
+    resetMovementInput(); setRunId(0); setExitOpen(false); setCampaign(null); setDailyResult(null); setDailyScene(null); setDailyChallengeActive(false); setSupervisorActive(false); setSupervisorClears(0);
     setMode("normal"); setCharacterId(defaultCharacterId("normal")); setHud({ ...emptyHud, mode: "normal" }); setSelectedStage(1); setChoices([]); setSelectedSkillId(null); setScreen("setup");
   };
   const clearCampaign = () => { window.localStorage.removeItem(CAMPAIGN_KEY); discardActiveRun(); setSavedCampaign(null); reset(); };
@@ -5793,7 +5822,7 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
     </main>
   );
 
-  if (screen === "daily-result" && dailyResult) return <MudflatDailyResultPanel result={dailyResult} onBack={reset} onRetrySubmit={() => submitDailyRecord(dailyResult)} />;
+  if (screen === "daily-result" && dailyResult) return <MudflatDailyResultPanel result={dailyResult} scene={dailyScene} onBack={reset} onRetrySubmit={() => submitDailyRecord(dailyResult)} />;
 
   if (screen === "camp" && campaign) {
     const haulCount = Object.values(campaign.lastHaul).reduce((sum, count) => sum + count, 0);

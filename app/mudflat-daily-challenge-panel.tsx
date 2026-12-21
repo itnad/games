@@ -8,7 +8,7 @@ import {
   mudflatDailyShareCard,
   normalizeMudflatDailyName,
 } from "./mudflat-daily-challenge.js";
-import { renderMudflatDailyShareCard } from "./mudflat-daily-share-card";
+import { renderMudflatDailyShareCard, type MudflatShareScene } from "./mudflat-daily-share-card";
 import { mudflatStageProfile } from "./mudflat-survivor-engine.js";
 
 type DailyChallenge = { date: string; stage: number; seed: number };
@@ -178,7 +178,8 @@ export function MudflatDailyChallengePanel({ onStart, hasActiveRun }: { onStart:
   </details>;
 }
 
-export function MudflatDailyResultPanel({ result, onBack, onRetrySubmit }: { result: MudflatDailyResult; onBack: () => void; onRetrySubmit: () => void }) {
+// scene: 이 판의 게임 장면(쓰러진 순간 또는 가장 북적였던 순간). 있으면 공유 이미지 위쪽에 들어간다.
+export function MudflatDailyResultPanel({ result, scene = null, onBack, onRetrySubmit }: { result: MudflatDailyResult; scene?: MudflatShareScene | null; onBack: () => void; onRetrySubmit: () => void }) {
   const [shareStatus, setShareStatus] = useState("");
   // 공유 이미지는 결과가 정해지면 미리 그려 둔다. iOS는 누른 직후에 share를 불러야 해서, 누른 뒤에 그리면 거절될 수 있다.
   const [shareFile, setShareFile] = useState<File | null>(null);
@@ -187,11 +188,11 @@ export function MudflatDailyResultPanel({ result, onBack, onRetrySubmit }: { res
     if (!cardReady) return;
     let cancelled = false;
     const card = mudflatDailyShareCard(result, { stageName: mudflatStageProfile(result.stage).name, host: window.location.host });
-    renderMudflatDailyShareCard(card, result.bossCaught ? "/mudflat-creatures/king-crab.svg" : "/mudflat-creatures/small-crab.svg")
+    renderMudflatDailyShareCard(card, result.bossCaught ? "/mudflat-creatures/king-crab.svg" : "/mudflat-creatures/small-crab.svg", scene)
       .then((file) => { if (!cancelled) setShareFile(file); })
       .catch(() => { if (!cancelled) setShareFile(null); });
     return () => { cancelled = true; };
-  }, [cardReady, result]);
+  }, [cardReady, result, scene]);
   const saveImage = () => {
     if (!shareFile) return;
     const url = URL.createObjectURL(shareFile);

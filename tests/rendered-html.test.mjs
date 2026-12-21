@@ -5008,12 +5008,35 @@ test("offers one shared daily Mudflat ranking without overwriting ordinary exped
   const shareCard = await readFile(new URL("../app/mudflat-daily-share-card.ts", import.meta.url), "utf8");
   assert.match(shareCard, /export const MUDFLAT_SHARE_CARD_WIDTH = 1080;/);
   assert.match(shareCard, /export const MUDFLAT_SHARE_CARD_HEIGHT = 1350;/);
-  assert.match(shareCard, /canvas\.toBlob\(resolve, "image\/png"\)/);
+  assert.match(shareCard, /canvas\.toBlob\(resolve, type, quality\)/);
+  assert.match(shareCard, /const blob = await canvasBlob\(canvas, "image\/png"\);/);
   // 공유 이미지는 100KB 이하가 되도록 단색 배경에 256색 팔레트 PNG로 만든다(그라데이션은 압축이 안 됨).
   assert.match(shareCard, /quantizeRgba\(context\.getImageData\(0, 0, canvas\.width, canvas\.height\)\.data\)/);
   assert.doesNotMatch(shareCard, /create(Linear|Radial)Gradient|globalAlpha/);
   assert.match(dailyPanel, /const cardReady = result\.submission !== "submitting";/);
-  assert.match(dailyPanel, /renderMudflatDailyShareCard\(card, result\.bossCaught \? "\/mudflat-creatures\/king-crab\.svg" : "\/mudflat-creatures\/small-crab\.svg"\)/);
+  assert.match(dailyPanel, /renderMudflatDailyShareCard\(card, result\.bossCaught \? "\/mudflat-creatures\/king-crab\.svg" : "\/mudflat-creatures\/small-crab\.svg", scene\)/);
+  // 공유 이미지 위쪽에는 그 판의 게임 장면을 넣는다: 쓰러졌거나 도중에 나간 판은 마지막 화면, 귀환한 판은 화면에 생물이 가장 많았던 순간.
+  assert.match(shareCard, /export const MUDFLAT_SHARE_SCENE_WIDTH = 1080;\nexport const MUDFLAT_SHARE_SCENE_HEIGHT = 760;/);
+  assert.match(shareCard, /export const MUDFLAT_SHARE_CARD_MAX_BYTES = 100_000;/);
+  assert.match(shareCard, /const scale = Math\.max\(canvas\.width \/ source\.width, canvas\.height \/ source\.height\);/, "가운데(플레이어) 기준으로 칸을 가득 채워 자른다");
+  assert.match(shareCard, /if \(scene\) \{ drawMudflatDailySceneCard\(context, card, family, scene\); return; \}/);
+  assert.match(shareCard, /tag\(mudflatDailyShareSceneCaption\(scene\.kind\), inset, sceneHeight - 90,/);
+  // 장면 카드는 JPEG로, 100KB 이하가 될 때까지 품질을 낮춘다. 장면이 없거나 JPEG를 못 만들면 예전 팔레트 PNG 카드로 돌아간다.
+  assert.match(shareCard, /for \(const quality of SCENE_JPEG_QUALITIES\) \{\s*const blob = await canvasBlob\(canvas, "image\/jpeg", quality\);/);
+  assert.match(shareCard, /if \(blob\.size <= MUDFLAT_SHARE_CARD_MAX_BYTES\) break;/);
+  assert.match(shareCard, /card\.fileName\.replace\(\/\\\.png\$\/, "\.jpg"\), \{ type: "image\/jpeg" \}/);
+  assert.match(dailyPanel, /\}, \[cardReady, result, scene\]\);/);
+  const gameSource = await readFile(new URL("../app/mudflat-survivor-game.tsx", import.meta.url), "utf8");
+  assert.match(gameSource, /setDailyResult\(null\); setDailyScene\(null\); dailyPeakSceneRef\.current = \{ canvas: null, count: 0 \};/);
+  assert.match(gameSource, /const lastScene = completed && peakScene \? null : captureMudflatShareScene\(canvasRef\.current\);/);
+  assert.match(gameSource, /kind: !completed && runtime\.deathClock !== undefined \? "defeat" : "last"/);
+  assert.match(gameSource, /: peakScene \? \{ canvas: peakScene, kind: "peak" \} : null\);/);
+  // 붐빈 순간은 기록을 넘을 때만, 많아야 1초에 한 번 잡는다. 공유 장면 칸 안의 생물만 세고, 쓰러지는 연출·일시정지 중에는 잡지 않는다.
+  assert.match(gameSource, /if \(Math\.abs\(point\.x - width \/ 2\) <= sceneHalfWidth && Math\.abs\(point\.y - height \/ 2\) <= sceneHalfHeight\) visibleCreatureCount \+= 1;/);
+  assert.match(gameSource, /if \(dailyChallengeRef\.current && runtime\.deathClock === undefined && !runtime\.paused\) \{\s*peakSceneClock \+= dt;/);
+  assert.match(gameSource, /if \(peakSceneClock >= 1 && visibleCreatureCount > peak\.count\) \{/);
+  assert.match(gameSource, /<MudflatDailyResultPanel result=\{dailyResult\} scene=\{dailyScene\} onBack=\{reset\}/);
+  assert.doesNotMatch(gameSource, /TMP-E2E|__tmpKill|__tmpClear/);
   assert.match(dailyPanel, /if \(shareFile && navigator\.canShare\?\.\(\{ files: \[shareFile\] \}\)\) await navigator\.share\(/);
   assert.match(dailyPanel, /<button type="button" onClick=\{saveImage\} disabled=\{!shareFile\}>/);
   assert.match(styles, /\.ms-daily-card/);

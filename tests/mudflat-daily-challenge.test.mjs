@@ -5,6 +5,7 @@ import {
   mudflatDailyDefaultName,
   mudflatDailyRecordIsBetter,
   mudflatDailyShareCard,
+  mudflatDailyShareSceneCaption,
   mudflatKstDate,
   mudflatPreviousKstDate,
   normalizeMudflatDailyName,
@@ -66,6 +67,10 @@ test("the daily share card shows a rank only for a saved, improved, completed re
   assert.deepEqual(card.stats, [{ label: "채집", value: "161마리" }, { label: "원정 시간", value: "5:12" }, { label: "남은 체력", value: "37" }]);
   assert.equal(card.link, "games.example.com/haeru");
   assert.equal(card.fileName, "haerujilot-daily-2026-12-03.png");
+  // 공유 이미지 위쪽 게임 장면의 설명.
+  assert.equal(mudflatDailyShareSceneCaption("defeat"), "쓰러진 순간");
+  assert.equal(mudflatDailyShareSceneCaption("peak"), "가장 북적였던 순간");
+  assert.equal(mudflatDailyShareSceneCaption("last"), "마지막 장면");
   // 이번 판이 오늘 최고 기록이 아니면, 등록 중·실패면 그 순위는 이번 판의 순위가 아니므로 싣지 않는다.
   assert.equal(mudflatDailyShareCard({ ...base, recordImproved: false }).rankText, null);
   assert.equal(mudflatDailyShareCard({ ...base, submission: "submitting" }).rankText, null);

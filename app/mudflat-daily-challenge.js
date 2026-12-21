@@ -60,6 +60,17 @@ function formatDailyElapsed(seconds) {
 }
 
 /**
+ * 공유 이미지 위쪽에 넣는 게임 장면의 설명. defeat: 쓰러진 판의 마지막 화면, peak: 귀환한 판에서 화면에 생물이
+ * 가장 많았던 순간, last: 그 밖의 마지막 화면(도중에 나갔거나, 이어하기로 돌아와 붐빈 순간을 잡지 못한 판).
+ * @param {"defeat" | "peak" | "last"} kind
+ */
+export function mudflatDailyShareSceneCaption(kind) {
+  if (kind === "defeat") return "쓰러진 순간";
+  if (kind === "peak") return "가장 북적였던 순간";
+  return "마지막 장면";
+}
+
+/**
  * 결과 공유 이미지 카드에 들어갈 문구. 그림은 mudflat-daily-share-card.ts가 그리고, 여기서는 글자만 정한다.
  * 순위는 이번 원정이 오늘 최고 기록으로 저장됐을 때만 싣는다(이번 점수와 다른 기록의 순위를 섞지 않음).
  * @param {{ date: string, stage: number, completed: boolean, score: number, caught: number, elapsed: number, remainingHp: number, bossCaught: boolean, submission?: string, recordImproved?: boolean, rank?: number | null, finishers?: number }} result
