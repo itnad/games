@@ -5154,3 +5154,48 @@ test("Haerujilot normal expeditions register to weekly and all-time rankings onl
   assert.match(migration, /CREATE TABLE `mudflat_expedition_results`/);
   assert.match(styles, /\.ms-expedition-record\{/);
 });
+
+test("the health check hides details and the scheduled workflow fails loudly", async () => {
+  // 테스트용 워커에는 DB 바인딩이 없으므로 DB 연결 실패 응답이 나온다. 성공 여부 말고는 아무것도 내보내지 않는다.
+  const response = await render("/api/health");
+  assert.equal(response.status, 503);
+  assert.equal(response.headers.get("cache-control"), "no-store, no-cache, must-revalidate, max-age=0");
+  assert.equal(await response.text(), '{"ok":false,"db":false}');
+
+  const route = await readFile(new URL("../app/api/health/route.ts", import.meta.url), "utf8");
+  assert.match(route, /await getDb\(\)\.run\(sql`select 1`\);/, "DB를 실제로 한 번 조회한다");
+  assert.match(route, /Response\.json\(\{ ok: true \}, \{ headers: NO_STORE_HEADERS \}\)/);
+  assert.match(route, /Response\.json\(\{ ok: false, db: false \}, \{ status: 503, headers: NO_STORE_HEADERS \}\)/);
+  assert.doesNotMatch(route, /error\.message|String\(error\)|JSON\.stringify\(error/, "오류 내용을 응답에 넣지 않는다");
+
+  // 오류 안내 화면: DB 문제일 때의 두 문장만 쓰고, DB 종류나 처리 방법은 적지 않는다.
+  const notice = await readFile(new URL("../app/service-error-notice.tsx", import.meta.url), "utf8");
+  assert.match(notice, /fetch\("\/api\/health", \{ cache: "no-store" \}\)/);
+  assert.match(notice, /"DB 연결을 확인해 주세요"/);
+  assert.match(notice, /"잠시 뒤 다시 시도해 주시고, 계속되면 관리자에게 알려 주세요"/);
+  const noticeCopy = notice.replace(/\/\/.*$/gm, "");
+  assert.doesNotMatch(noticeCopy, /supabase|postgres|cloudflare|D1|sqlite|마이그레이션|대시보드|error\.message|digest/i);
+  for (const file of ["error.tsx", "global-error.tsx"]) {
+    const boundary = await readFile(new URL(`../app/${file}`, import.meta.url), "utf8");
+    assert.match(boundary, /^"use client";/);
+    assert.match(boundary, /<ServiceErrorNotice onRetry=\{reset\} \/>/);
+    assert.doesNotMatch(boundary, /error\.message|error\.digest/);
+  }
+
+  // 예약 워크플로우: 월·목 한국 시간 오전, 수동 실행, SITE_URL 없음·재시도 후 실패는 워크플로우 실패.
+  const workflow = await readFile(new URL("../.github/workflows/health-check.yml", import.meta.url), "utf8");
+  assert.match(workflow, /- cron: "17 0 \* \* 1,4"/, "00:17 UTC = 09:17 KST, 월·목");
+  assert.match(workflow, /\n  workflow_dispatch:\n/);
+  assert.match(workflow, /SITE_URL: \$\{\{ vars\.SITE_URL \}\}/);
+  assert.match(workflow, /if \[ -z "\$\{SITE_URL\}" \]; then\n\s+echo "::error::[^\n]+\n\s+exit 1/);
+  assert.match(workflow, /url="\$\{SITE_URL%\/\}\/api\/health"/);
+  assert.match(workflow, /max_retries=3/);
+  assert.match(workflow, /jq -e '\.ok == true' health\.json/);
+  assert.match(workflow, /if \[ "\$attempt" -gt "\$max_retries" \]; then\n\s+break/);
+  assert.match(workflow, /exit 1\n$/);
+  assert.doesNotMatch(workflow, /continue-on-error|\|\| exit 0/);
+
+  const guide = await readFile(new URL("../docs/deployment-and-recovery.md", import.meta.url), "utf8");
+  assert.match(guide, /### 5\.7 DB 정지 방지와 상태 확인 정책/);
+  for (const heading of ["**장치**", "**지킬 것**", "**정지됐거나 연결이 안 될 때 복구 순서**"]) assert.ok(guide.includes(heading), heading);
+});

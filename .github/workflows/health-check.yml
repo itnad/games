@@ -1,0 +1,49 @@
+name: Site health check
+
+# 운영 사이트의 /api/health 를 주 2회 호출해 사이트와 DB가 살아 있는지 확인한다.
+# 실패하면 워크플로우가 실패로 끝나 GitHub 알림 메일이 간다. 정책은 docs/deployment-and-recovery.md 5.7절.
+on:
+  schedule:
+    # 월·목 09:17 KST (= 00:17 UTC). 정각은 GitHub 예약 실행이 밀리기 쉬워 피한다.
+    - cron: "17 0 * * 1,4"
+  workflow_dispatch:
+
+concurrency:
+  group: site-health-check
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  health:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      SITE_URL: ${{ vars.SITE_URL }}
+    steps:
+      - name: Call /api/health
+        run: |
+          if [ -z "${SITE_URL}" ]; then
+            echo "::error::저장소 변수 SITE_URL 이 없습니다. Settings > Secrets and variables > Actions > Variables 에 등록해 주세요."
+            exit 1
+          fi
+
+          url="${SITE_URL%/}/api/health"
+          max_retries=3
+          attempt=0
+          while :; do
+            attempt=$((attempt + 1))
+            status=$(curl -sS -o health.json -w '%{http_code}' --max-time 30 -H 'Cache-Control: no-cache' "$url" || true)
+            if [ "$status" = "200" ] && jq -e '.ok == true' health.json > /dev/null 2>&1; then
+              echo "상태 확인 성공 (시도 ${attempt}회, HTTP ${status})"
+              exit 0
+            fi
+            echo "상태 확인 실패 (시도 ${attempt}회, HTTP ${status:-응답 없음})"
+            if [ "$attempt" -gt "$max_retries" ]; then
+              break
+            fi
+            sleep 30
+          done
+
+          echo "::error::/api/health 가 ${max_retries}번 다시 시도한 뒤에도 ok 를 돌려주지 않았습니다. docs/deployment-and-recovery.md 5.7절의 복구 순서를 따라 주세요."
+          exit 1
