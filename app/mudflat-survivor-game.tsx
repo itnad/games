@@ -2408,6 +2408,8 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
   const choicesRef = useRef<UpgradeChoice[]>([]);
   // 활성 슬롯이 가득 찬 채 고른 새 기술. 보관할 기술을 고를 때까지 적용을 미룬다.
   const [swapIncomingId, setSwapIncomingId] = useState<string | null>(null);
+  // 정비 화면에서 활성 6개가 가득 찬 채 새 기술을 사려 할 때, 코인을 쓰기 전에 넣을 자리를 묻는 대상.
+  const [campSwapIncomingId, setCampSwapIncomingId] = useState<string | null>(null);
   const setChoices = useCallback((next: UpgradeChoice[]) => { choicesRef.current = next; setChoicesState(next); if (!next.length) setSwapIncomingId(null); }, []);
   const [savedRun, setSavedRun] = useState<SavedRun | null>(null);
   const [exitOpen, setExitOpen] = useState(false);
@@ -5519,7 +5521,9 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
       appendSupervisorEvent("maintenance-skill-toggle", `감독 선택 · ${skill.name} ${isActive ? "보관" : "활성화"} · 활성 ${activeSkills.length} / ${MUDFLAT_SELECTABLE_SKILL_LIMIT}`);
     }
   };
-  const trainSkill = (id: string) => {
+  // placement: 활성 6개가 가득 찬 채 새 기술을 살 때의 선택. releaseId는 보관으로 내릴 활성 기술,
+  // store는 활성 기술을 그대로 두고 새 기술을 보관함에 익혀 두는 선택이다. 없으면 먼저 묻는다.
+  const trainSkill = (id: string, placement?: { releaseId?: string; store?: boolean }) => {
     const current = campaignRef.current; if (!current) return;
     const upgrades = current.mode === "normal" ? unlockedNormalUpgrades(current.levels, current) : MUDFLAT_UPGRADES;
     const skill = upgrades.find((entry) => entry.id === id); if (!skill) return;
@@ -5528,13 +5532,19 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
     if (current.coins < price) { setCampNotice("기술 훈련에 필요한 코인이 부족합니다."); return; }
     const beforeUnlocks = mudflatAdvancedSkillUnlocks(current.levels);
     const levels = { ...current.levels, [id]: level + 1 };
-    // 인벤토리의 모든 기술을 훈련할 수 있다. 새로 익힌 기술은 활성 슬롯에 자리가
-    // 있으면 바로 활성화하고, 가득 차 있으면 보관한 채 정비 화면 토글로 바꾼다.
+    // 인벤토리의 모든 기술을 훈련할 수 있다. 새로 익힌 기술은 활성 슬롯에 자리가 있으면 바로 활성화한다.
+    // 가득 차 있으면 코인을 쓰기 전에 넣을 자리를 묻고(교체 화면), 고른 활성 기술을 보관으로 내린 자리에 넣는다.
+    // 이미 익혀 보관 중인 기술의 레벨업은 묻지 않고 보관한 채 올린다(훈련 버튼에 `보관 중`이 보인다).
     let activeSkills = current.activeSkills;
     let stored = false;
+    let releasedName = "";
     if (current.mode === "normal" && !MUDFLAT_FIXED_GENERAL_SKILL_IDS.includes(id) && !activeSkills.includes(id)) {
       if (activeSkills.length < MUDFLAT_SELECTABLE_SKILL_LIMIT) activeSkills = [...activeSkills, id];
-      else stored = true;
+      else if (level > 0 || placement?.store) stored = true;
+      else if (placement?.releaseId && activeSkills.includes(placement.releaseId)) {
+        releasedName = MUDFLAT_GENERAL_UPGRADES.find((entry) => entry.id === placement.releaseId)?.name ?? placement.releaseId;
+        activeSkills = [...activeSkills.filter((item) => item !== placement.releaseId), id];
+      } else { setCampSwapIncomingId(id); return; }
     }
     let maxHp = current.maxHp; let hp = current.hp;
     if (id === "stamina") { maxHp += 18; hp = Math.min(maxHp, hp + 35); }
@@ -5545,14 +5555,16 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
     const afterUnlocks = mudflatAdvancedSkillUnlocks(levels);
     const discovered = mudflatNewUnlocks(beforeUnlocks, afterUnlocks);
     const next = { ...current, coins: current.coins - price, levels, activeSkills, maxHp, hp, pendingSkillDiscovery: current.pendingSkillDiscovery || discovered };
-    const storedNotice = stored ? ` · 활성 슬롯 ${MUDFLAT_SELECTABLE_SKILL_LIMIT} / ${MUDFLAT_SELECTABLE_SKILL_LIMIT} · 기술 인벤토리에 보관했습니다.` : "";
-    storeCampaign(next); setCampNotice(`${discovered ? "신기술을 알게 되었습니다. " : ""}${skill.name} Lv.${level + 1} 훈련 완료${storedNotice}`);
+    const storedNotice = releasedName ? ` · 바로 활성화 · ${releasedName} 보관`
+      : stored ? (level > 0 ? " · 보관 중인 기술입니다. 채집기술 목록에서 눌러 활성화할 수 있습니다." : " · 보관함에 넣었습니다. 채집기술 목록에서 눌러 활성화할 수 있습니다.") : "";
+    storeCampaign(next); setCampSwapIncomingId(null); setCampNotice(`${discovered ? "신기술을 알게 되었습니다. " : ""}${skill.name} Lv.${level + 1} 훈련 완료${storedNotice}`);
     if (supervisorRef.current) {
-      appendSupervisorEvent("maintenance-purchase", `감독 선택 · ${skill.name} Lv.${level + 1} · ${price.toLocaleString()}코인 사용 · 잔액 ${next.coins.toLocaleString()}코인`);
+      appendSupervisorEvent("maintenance-purchase", `감독 선택 · ${skill.name} Lv.${level + 1} · ${price.toLocaleString()}코인 사용 · 잔액 ${next.coins.toLocaleString()}코인${releasedName ? ` · ${releasedName} 보관` : stored ? " · 보관함" : ""}`);
     }
   };
   const startNextStage = () => {
     const current = campaignRef.current; if (!current) return;
+    setCampSwapIncomingId(null);
     const entry = { ...current, pendingSkillDiscovery: false };
     stageEntryRef.current = createStageEntryCheckpoint(entry);
     const runtime = makeRuntime(entry);
@@ -5797,6 +5809,9 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
     const soldItems = MUDFLAT_SEAFOOD_MARKET.filter((item) => (campaign.lastHaul[item.type] ?? 0) > 0);
     const campHpPercent = Math.max(0, Math.min(100, campaign.hp / Math.max(1, campaign.maxHp) * 100));
     const campXpPercent = Math.max(0, Math.min(100, campaign.xp / Math.max(1, campaign.nextXp) * 100));
+    const campSwapIncoming = campSwapIncomingId && campaign.mode === "normal" ? MUDFLAT_GENERAL_UPGRADES.find((skill) => skill.id === campSwapIncomingId) : undefined;
+    const campSwapPrice = campSwapIncoming ? mudflatTrainingPrice(campaign.levels[campSwapIncoming.id] ?? 0) : 0;
+    const campActiveSkills = campaign.activeSkills.map((id) => MUDFLAT_GENERAL_UPGRADES.find((skill) => skill.id === id)).filter((skill): skill is (typeof MUDFLAT_GENERAL_UPGRADES)[number] => Boolean(skill));
     return <main className="ms-shell ms-camp" style={{ "--ms-departure-space": `${departureSpace}px` } as CSSProperties}>
       <MudflatTopbar onExit={onExit} />
       <section className="ms-camp-hero">
@@ -5854,7 +5869,7 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
           <article className="ms-shop"><header><small>EQUIPMENT SHOP</small><h2>장비 물품</h2></header><div>{MUDFLAT_SHOP_EQUIPMENT.map((item) => { const level = campaign.equipment[item.id] ?? 0; const price = mudflatEquipmentPrice(item.id, level); const effectLevel = Math.max(1, Math.min(item.max, level >= item.max ? level : level + 1)); const effectDescription = `Lv.${effectLevel} 효과 · ${mudflatEquipmentDescription(item.id, effectLevel)}`; return <button type="button" key={item.id} disabled={level >= item.max || campaign.coins < price} onClick={() => buyEquipment(item.id)}><i>{item.icon}</i><span><b>{item.name}</b><small>{effectDescription}</small></span><em>{level >= item.max ? "최고 단계" : `${price}코인 · Lv.${level} → ${level + 1}`}</em></button>; })}</div></article>
           <article className="ms-shop"><header><small>FIELD SUPPLY</small><h2>소모품</h2></header><div><button type="button" disabled={mosquitoRepellentReady || campaign.coins < MOSQUITO_REPELLENT_PRICE} onClick={buyMosquitoRepellent}><i>✹</i><span><b>해충기피제</b><small>언제 나타날지 모를 모기떼에 대비합니다. 다음 갯벌 1회 동안 피해를 막습니다.</small></span><em>{mosquitoRepellentReady ? "준비 완료" : `${MOSQUITO_REPELLENT_PRICE}코인`}</em></button></div></article>
           <article className="ms-shop"><header><small>RECOVERY FOOD</small><h2>체력 회복 음식</h2></header><div>{MUDFLAT_RECOVERY_FOODS.map((food) => <button type="button" key={food.id} disabled={campaign.hp >= campaign.maxHp || campaign.coins < food.price} onClick={() => buyFood(food.id)}><i>{food.icon}</i><span><b>{food.name}</b><small>{food.description} 구매 즉시 먹습니다.</small></span><em>{food.price}코인</em></button>)}</div></article>
-          <article className="ms-shop"><header><small>SKILL TRAINING</small><h2>기술 레벨업</h2></header><div>{upgrades.map((skill) => { const training = mudflatTrainingButtonState(campaign.levels, skill.id, campaign.mode, campaign.coins, campaign.activeSkills); return <button type="button" key={skill.id} disabled={training.disabled} data-stored={training.stored || undefined} onClick={() => trainSkill(skill.id)}><i>{skill.icon}</i><span><b>{skill.name}</b><small>{skill.description}</small></span><em>{training.label}</em></button>; })}</div></article>
+          <article className="ms-shop"><header><small>SKILL TRAINING</small><h2>기술 레벨업</h2></header><div>{upgrades.map((skill) => { const training = mudflatTrainingButtonState(campaign.levels, skill.id, campaign.mode, campaign.coins, campaign.activeSkills); return <button type="button" key={skill.id} disabled={training.disabled} data-needs-slot={training.needsSlot || undefined} data-benched={training.benched || undefined} onClick={() => trainSkill(skill.id)}><i>{skill.icon}</i><span><b>{skill.name}</b><small>{skill.description}</small></span><em>{training.label}</em></button>; })}</div></article>
         </div>
       </section>
       <section className={`ms-departure${departureCollapsed ? " is-collapsed" : ""}`} ref={departureRef} aria-label="다음 갯벌 출정 패널">
@@ -5879,6 +5894,14 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
         {!departureCollapsed && <button type="button" className="ms-clear-save" onClick={clearCampaign}>새 원정으로 초기화</button>}
         <button type="button" className="ms-primary" onClick={startNextStage}>{departureCollapsed ? "출정" : "다음 갯벌 출정"} <span aria-hidden="true">→</span></button>
       </section>
+      {campSwapIncoming && <div className="ms-layer overlay-layer"><section className="ms-skill-swap overlay-panel" role="dialog" aria-modal="true" aria-label="활성 기술 교체">
+        <small>SKILL SWAP</small><h2>{withKoreanObject(campSwapIncoming.name)} 넣을 자리를 고르세요</h2>
+        <p>활성 기술 {MUDFLAT_SELECTABLE_SKILL_LIMIT} / {MUDFLAT_SELECTABLE_SKILL_LIMIT} · 아직 코인을 쓰지 않았습니다. 자리를 고르면 {campSwapPrice.toLocaleString()}코인으로 익히고, 내려놓은 기술은 레벨을 유지한 채 보관됩니다.</p>
+        <div>{campActiveSkills.map((skill) => <button type="button" key={skill.id} onClick={() => trainSkill(campSwapIncoming.id, { releaseId: skill.id })} aria-label={`${skill.name} 보관하고 ${campSwapIncoming.name} 익혀서 활성화`}><i>{skill.icon}</i><span><b>{GENERAL_SKILL_LABELS[skill.id] ?? skill.name}</b><small>Lv.{campaign.levels[skill.id] ?? 0} · 보관하기</small></span><em>→ {campSwapIncoming.name}</em></button>)}</div>
+        <button type="button" className="ms-swap-store" onClick={() => trainSkill(campSwapIncoming.id, { store: true })}>활성 기술은 그대로 두고 보관함에 익혀 두기</button>
+        <button type="button" className="ms-swap-cancel" onClick={() => setCampSwapIncomingId(null)}>구매 취소</button>
+        <small className="ms-skill-slots">보관한 기술은 채집기술 목록에서 눌러 언제든 다시 활성화할 수 있습니다.</small>
+      </section></div>}
       {seafoodGuideLayer}
     </main>;
   }

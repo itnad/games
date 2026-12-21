@@ -1826,39 +1826,45 @@ test("uses an invisible relative-drag joystick for Mudflat Survivor", async () =
   const fiveChoiceLoadout = { tongs: 5, digging: 5, harpoon: 1, net: 1, rocker: 1, boots: 1, basket: 1 };
   const richCoins = 1_000_000;
   assert.equal(mudflatTrainingButtonState(fiveChoiceLoadout, "snack", "normal", richCoins).disabled, false);
-  assert.equal(mudflatTrainingButtonState(fiveChoiceLoadout, "snack", "normal", richCoins).stored, false);
+  assert.equal(mudflatTrainingButtonState(fiveChoiceLoadout, "snack", "normal", richCoins).needsSlot, false);
   assert.equal(mudflatTrainingButtonState(fiveChoiceLoadout, "electric", "normal", richCoins).disabled, false);
   assert.equal(mudflatTrainingButtonState(fiveChoiceLoadout, "snack", "normal", richCoins).label, `${mudflatTrainingPrice(0)}코인 · Lv.0 → 1`);
-  // 활성 6개가 가득 차도 새 기술을 살 수 있되, 보관으로 들어간다고 미리 표시한다.
+  // 활성 6개가 가득 차도 새 기술을 살 수 있되, 누르면 넣을 자리를 먼저 묻는다고 미리 표시한다.
   for (const id of ["electric", "cast-net"]) {
     const full = mudflatTrainingButtonState(sixChoiceLoadout, id, "normal", richCoins);
     assert.equal(full.disabled, false);
-    assert.equal(full.stored, true);
-    assert.equal(full.label, `${mudflatTrainingPrice(0)}코인 · Lv.0 → 1 · 보관`);
+    assert.equal(full.needsSlot, true);
+    assert.equal(full.benched, false);
+    assert.equal(full.label, `${mudflatTrainingPrice(0)}코인 · Lv.0 → 1 · 자리 선택`);
   }
   // 이미 익힌 기술과 기본 기술(집게·호미질)은 6개가 가득 차도 계속 레벨업할 수 있다.
   for (const id of ["harpoon", "net", "rocker", "boots", "basket", "snack", "tongs", "digging"]) {
     const owned = mudflatTrainingButtonState(sixChoiceLoadout, id, "normal", richCoins);
     assert.equal(owned.disabled, false, id);
-    assert.equal(owned.stored, false, id);
+    assert.equal(owned.needsSlot, false, id);
+    assert.equal(owned.benched, false, id);
     assert.equal(owned.label, `${mudflatTrainingPrice(sixChoiceLoadout[id])}코인 · Lv.${sixChoiceLoadout[id]} → ${sixChoiceLoadout[id] + 1}`);
   }
-  // 보관 중(비활성)인 기술도 레벨업할 수 있다.
+  // 보관 중(비활성)인 기술도 레벨업할 수 있고, 자리를 묻지 않는 대신 버튼에 `보관 중`을 보여 준다.
   const benched = mudflatTrainingButtonState(sevenSkillInventory, "electric", "normal", richCoins, activeSix);
   assert.equal(benched.disabled, false);
-  assert.equal(benched.stored, false);
-  assert.equal(benched.label, `${mudflatTrainingPrice(3)}코인 · Lv.3 → 4`);
+  assert.equal(benched.needsSlot, false);
+  assert.equal(benched.benched, true);
+  assert.equal(benched.label, `${mudflatTrainingPrice(3)}코인 · Lv.3 → 4 · 보관 중`);
+  // 활성 기술과 기본 기술에는 `보관 중`이 붙지 않는다.
+  assert.equal(mudflatTrainingButtonState(sevenSkillInventory, activeSix[0], "normal", richCoins, activeSix).benched, false);
+  assert.equal(mudflatTrainingButtonState(sevenSkillInventory, "tongs", "normal", richCoins, activeSix).benched, false);
   // 코인 부족과 최고 레벨은 기존처럼 비활성화된다.
   const poor = mudflatTrainingButtonState(fiveChoiceLoadout, "snack", "normal", mudflatTrainingPrice(0) - 1);
   assert.equal(poor.disabled, true);
-  assert.equal(poor.stored, false);
+  assert.equal(poor.needsSlot, false);
   assert.equal(poor.affordable, false);
   assert.equal(poor.label, `${mudflatTrainingPrice(0)}코인 · Lv.0 → 1`);
   const maxed = mudflatTrainingButtonState({ ...sixChoiceLoadout, harpoon: 6 }, "harpoon", "normal", richCoins);
   assert.equal(maxed.disabled, true);
   assert.equal(maxed.label, "최고 레벨");
   // 어린이 모드는 활성 슬롯 제한이 없다.
-  assert.equal(mudflatTrainingButtonState({ hoe: 1, net: 1, salt: 1, boots: 1, basket: 1, stamina: 1 }, "harpoon", "kids", richCoins).stored, false);
+  assert.equal(mudflatTrainingButtonState({ hoe: 1, net: 1, salt: 1, boots: 1, basket: 1, stamina: 1 }, "harpoon", "kids", richCoins).needsSlot, false);
   // 레벨업 선택지는 활성이 가득 차도 미습득·보관 기술을 낸다. 고르면 교체 선택 화면으로 이어진다.
   const cappedChoices = mudflatUpgradeChoices(4, sixChoiceLoadout, "normal", () => .5);
   assert.equal(cappedChoices.length, 3);
@@ -2626,7 +2632,19 @@ test("uses an invisible relative-drag joystick for Mudflat Survivor", async () =
   assert.match(source, /aria-pressed=\{isActive\}[^\n]*?onClick=\{\(\) => toggleActiveSkill\(skill\.id\)\}/);
   assert.match(source, /활성 \{campaign\.activeSkills\.length\} \/ \{MUDFLAT_SELECTABLE_SKILL_LIMIT\}/);
   assert.match(source, /mudflatTrainingButtonState\(campaign\.levels, skill\.id, campaign\.mode, campaign\.coins, campaign\.activeSkills\)/);
-  assert.match(source, /disabled=\{training\.disabled\} data-stored=\{training\.stored \|\| undefined\} onClick=\{\(\) => trainSkill\(skill\.id\)\}/);
+  assert.match(source, /disabled=\{training\.disabled\} data-needs-slot=\{training\.needsSlot \|\| undefined\} data-benched=\{training\.benched \|\| undefined\} onClick=\{\(\) => trainSkill\(skill\.id\)\}/);
+  // 활성 6개가 가득 찬 채 새 기술을 사면 코인을 쓰기 전에 넣을 자리를 묻는다(예전에는 코인만 빠지고 보관으로 들어갔다).
+  assert.match(source, /const trainSkill = \(id: string, placement\?: \{ releaseId\?: string; store\?: boolean \}\) => \{/);
+  assert.match(source, /else if \(level > 0 \|\| placement\?\.store\) stored = true;\s*else if \(placement\?\.releaseId && activeSkills\.includes\(placement\.releaseId\)\) \{\s*releasedName = [^\n]*\n\s*activeSkills = \[\.\.\.activeSkills\.filter\(\(item\) => item !== placement\.releaseId\), id\];\s*\} else \{ setCampSwapIncomingId\(id\); return; \}/);
+  const trainSource = source.slice(source.indexOf("const trainSkill = "), source.indexOf("const startNextStage = "));
+  assert.ok(trainSource.indexOf("setCampSwapIncomingId(id); return;") < trainSource.indexOf("coins: current.coins - price"), "자리를 묻는 동안에는 코인을 빼지 않는다");
+  assert.match(source, /campSwapIncoming && <div className="ms-layer overlay-layer"><section className="ms-skill-swap overlay-panel" role="dialog" aria-modal="true" aria-label="활성 기술 교체">/);
+  assert.match(source, /\{withKoreanObject\(campSwapIncoming\.name\)\} 넣을 자리를 고르세요/);
+  assert.match(source, /아직 코인을 쓰지 않았습니다\. 자리를 고르면 \{campSwapPrice\.toLocaleString\(\)\}코인으로 익히고/);
+  assert.match(source, /onClick=\{\(\) => trainSkill\(campSwapIncoming\.id, \{ releaseId: skill\.id \}\)\}/);
+  assert.match(source, /className="ms-swap-store" onClick=\{\(\) => trainSkill\(campSwapIncoming\.id, \{ store: true \}\)\}>활성 기술은 그대로 두고 보관함에 익혀 두기</);
+  assert.match(source, /className="ms-swap-cancel" onClick=\{\(\) => setCampSwapIncomingId\(null\)\}>구매 취소</);
+  assert.match(styles, /\.ms-swap-store\{[^}]*min-height:52px/);
   assert.match(source, /<em>\{training\.label\}<\/em>/);
   assert.match(source, /className="ms-departure-coins"[\s\S]*?\{campaign\.coins\.toLocaleString\(\)\}C/);
   assert.match(source, /aria-label="현재 체력"[\s\S]*?campHpPercent/);

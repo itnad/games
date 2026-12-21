@@ -836,10 +836,14 @@ export function mudflatTrainingButtonState(levels = {}, skillId = "", mode = "no
   const level = levels[skillId] ?? 0;
   const price = mudflatTrainingPrice(level);
   const maxed = !skill || level >= skill.max;
-  const stored = !maxed && level === 0 && !mudflatCanLearnSkill(levels, skillId, mode, activeSkills);
+  // needsSlot: 활성 슬롯이 가득 찬 채 새 기술을 사는 경우. 누르면 코인을 쓰기 전에 넣을 자리를 묻는다.
+  // benched: 이미 익혔지만 보관 중(비활성)인 기술. 레벨업해도 보관한 채 오른다는 것을 버튼에 미리 보여 준다.
+  const needsSlot = !maxed && level === 0 && !mudflatCanLearnSkill(levels, skillId, mode, activeSkills);
+  const benched = mode === "normal" && level > 0 && Array.isArray(activeSkills)
+    && !MUDFLAT_FIXED_GENERAL_SKILL_IDS.includes(skillId) && !activeSkills.includes(skillId);
   const affordable = (Number(coins) || 0) >= price;
-  const label = maxed ? "최고 레벨" : `${price}코인 · Lv.${level} → ${level + 1}${stored ? " · 보관" : ""}`;
-  return { level, price, maxed, stored, affordable, disabled: maxed || !affordable, label };
+  const label = maxed ? `최고 레벨${benched ? " · 보관 중" : ""}` : `${price}코인 · Lv.${level} → ${level + 1}${needsSlot ? " · 자리 선택" : benched ? " · 보관 중" : ""}`;
+  return { level, price, maxed, needsSlot, benched, affordable, disabled: maxed || !affordable, label };
 }
 
 export function mudflatElectricStats(level = 0) {
