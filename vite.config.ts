@@ -47,6 +47,9 @@ const isCodexSeatbeltSandbox = process.env.CODEX_SANDBOX === "seatbelt";
 const localBindingConfig = {
   main: "./worker/index.ts",
   compatibility_flags: ["nodejs_compat"],
+  // 해루질럿 같이 하기(시험판)의 방 중계. 배포 설정(wrangler.direct.jsonc)과 같은 이름을 쓴다.
+  durable_objects: { bindings: [{ name: "MUDFLAT_COOP", class_name: "MudflatCoopRoom" }] },
+  migrations: [{ tag: "v1", new_sqlite_classes: ["MudflatCoopRoom"] }],
   d1_databases: d1
     ? [
         {

@@ -7,6 +7,9 @@ import { GameObjectiveGuide } from "./game-objective-guide";
 import { PAPEROID_BUILD_ID } from "./app-version";
 import { MudflatDailyChallengePanel, MudflatDailyResultPanel, submitMudflatDailyResult, type MudflatDailyResult, type MudflatDailyRival, type MudflatDailyStart } from "./mudflat-daily-challenge-panel";
 import { mudflatDailyPaceDiffLabel, mudflatDailyPaceSamplesDue, mudflatDailyPaceScoreAt } from "./mudflat-daily-challenge.js";
+import { MudflatCoopPanel, MudflatCoopResultPanel, type MudflatCoopResult, type MudflatCoopStart } from "./mudflat-coop-panel";
+import type { MudflatCoopPeer, MudflatCoopSelf, MudflatCoopSession } from "./mudflat-coop-session";
+import { mudflatCoopCreatureLoad, mudflatCoopSeed, mudflatCoopStatusLabel } from "./mudflat-coop.js";
 import { MUDFLAT_SHARE_SCENE_HEIGHT, MUDFLAT_SHARE_SCENE_WIDTH, captureMudflatShareScene, type MudflatShareScene } from "./mudflat-daily-share-card";
 import { MudflatExpeditionRankingPanel, MudflatExpeditionRecordPanel, type MudflatExpeditionOutcome } from "./mudflat-expedition-ranking-panel";
 import { mudflatExpeditionRecord, mudflatIsFreshExpeditionStart } from "./mudflat-expedition-ranking.js";
@@ -205,7 +208,9 @@ import {
 
 type ExitProps = { onExit: () => void };
 type CreatureEventKind = "puffer-rush" | "crab-line" | "mud-zombie" | "jellyfish";
-type Creature = Point & { id: number; type: string; name: string; family?: string; sprite?: string; icon: string; color: string; hp: number; maxHp: number; speed: number; size: number; visualScale?: number; xp: number; score: number; boss?: boolean; requiresHeadlamp?: boolean; saltHit: number; hitFlash: number; phase: number; age: number; movement: CreatureMovement; knockbackX?: number; knockbackY?: number; knockbackLife?: number; knockbackDamage?: number; knockbackRockBonus?: number; knockbackCast?: number; knockbackChain?: boolean; knockbackPendingDamage?: number; knockbackDelay?: number; flameCastId?: number; slowUntil?: number; slowFactor?: number; shockUntil?: number; bossSkill?: string; bossSkillPhase?: number; bossSkillClock?: number; bossSkillPrev?: string; jumpX?: number; jumpY?: number; movementAngle: number; movementClock: number; facing?: 1 | -1; returnSeconds?: number; ovalDirection?: number; netReleaseUntil?: number; eventKind?: CreatureEventKind; chargeX?: number; chargeY?: number; eventLife?: number; emergeSeconds?: number; uncollectible?: boolean };
+type Creature = Point & { id: number; type: string; name: string; family?: string; sprite?: string; icon: string; color: string; hp: number; maxHp: number; speed: number; size: number; visualScale?: number; xp: number; score: number; boss?: boolean; requiresHeadlamp?: boolean; saltHit: number; hitFlash: number; phase: number; age: number; movement: CreatureMovement; knockbackX?: number; knockbackY?: number; knockbackLife?: number; knockbackDamage?: number; knockbackRockBonus?: number; knockbackCast?: number; knockbackChain?: boolean; knockbackPendingDamage?: number; knockbackDelay?: number; flameCastId?: number; slowUntil?: number; slowFactor?: number; shockUntil?: number; bossSkill?: string; bossSkillPhase?: number; bossSkillClock?: number; bossSkillPrev?: string; jumpX?: number; jumpY?: number; movementAngle: number; movementClock: number; facing?: 1 | -1; returnSeconds?: number; ovalDirection?: number; netReleaseUntil?: number; eventKind?: CreatureEventKind; chargeX?: number; chargeY?: number; eventLife?: number; emergeSeconds?: number; uncollectible?: boolean;
+  // 같이 하기: coopOwner가 있으면 다른 사람이 맡은 생물(coopId는 주인 쪽 번호, coopX·coopY는 받은 위치). coopTaken은 내 생물을 동료가 잡았다는 표시.
+  coopOwner?: number; coopId?: number; coopX?: number; coopY?: number; coopTaken?: boolean };
 type Pickup = ReturnType<typeof createExperiencePickup>;
 type Projectile = Point & { id: number; vx: number; vy: number; damage: number; life: number };
 type Harpoon = Point & { id: number; vx: number; vy: number; damage: number; distance: number; maxDistance: number; angle: number; hitIds: Set<number> };
@@ -296,7 +301,7 @@ type Runtime = {
 const DEATH_SEQUENCE_SECONDS = 2;
 const DEATH_FALL_SECONDS = 1;
 const DEATH_SLOW_MOTION = .25;
-type Hud = { mode: GameMode; stage: number; elapsed: number; hp: number; maxHp: number; level: number; xp: number; nextXp: number; xpCollecting?: boolean; tutorialActive?: boolean; mosquitoRepellent?: boolean; caught: number; catchCapacity: number; rocksFlipped: number; storedSkillCount: number; score: number; rival?: { mine: boolean; name: string; score: number; diff: number } | null; levels: CountMap; inventoryLevels: CountMap; basket: CountMap; bossCaught: boolean; charges: Record<string, { fill: number; ready: boolean }> };
+type Hud = { mode: GameMode; stage: number; elapsed: number; hp: number; maxHp: number; level: number; xp: number; nextXp: number; xpCollecting?: boolean; tutorialActive?: boolean; mosquitoRepellent?: boolean; caught: number; catchCapacity: number; rocksFlipped: number; storedSkillCount: number; score: number; rival?: { mine: boolean; name: string; score: number; diff: number } | null; team?: { players: number; score: number; offline: boolean } | null; levels: CountMap; inventoryLevels: CountMap; basket: CountMap; bossCaught: boolean; charges: Record<string, { fill: number; ready: boolean }> };
 // HUD 기술 칩 충전 표시 대상: 주기 2초 이상인 선택 기술. 칩 배경이 아래에서 차오르고 준비되면 한 번 번쩍인다.
 // ready는 각 기술이 대상을 찾지 못했을 때 다시 확인하는 간격(그 안이면 "준비됨"으로 본다).
 const HUD_CHARGE_SKILLS: Array<[string, (runtime: Runtime) => { clock: number; interval: number; ready: number }]> = [
@@ -420,6 +425,62 @@ function createFirstMoveGuide(): FirstMoveGuide {
     avoidRockId: 0,
     avoidTarget: { x: 22, y: 116 },
   };
+}
+
+// 같이 하기: 동료에게 알릴 내 상태.
+function mudflatCoopSelfState(runtime: Runtime, status: MudflatCoopSelf["status"]): MudflatCoopSelf {
+  return {
+    status, x: runtime.player.x, y: runtime.player.y, facing: runtime.player.facing, walking: runtime.player.walking,
+    hp: runtime.player.hp, maxHp: runtime.player.maxHp, caught: runtime.caught, level: runtime.level, elapsed: runtime.elapsed,
+    score: mudflatFinalScore({ catchScore: runtime.catchScore, caught: runtime.caught, elapsed: runtime.elapsed, bossCaught: runtime.bossCaught }),
+    hill: runtime.lastHillCycle >= 0 ? { cycle: runtime.lastHillCycle, x: runtime.safeZone.x, y: runtime.safeZone.y } : null,
+  };
+}
+
+// 같이 하기: 동료 한 명을 그리고 머리 위에 이름과 체력을 붙인다.
+function drawCoopPeer(context: CanvasRenderingContext2D, point: Point, peer: MudflatCoopPeer, away: boolean) {
+  const down = peer.status === "down";
+  context.save();
+  context.globalAlpha = down || away ? .45 : 1;
+  drawGatherer(context, point.x, point.y, { x: peer.x, y: peer.y, hp: peer.hp, maxHp: peer.maxHp, baseMaxHp: peer.maxHp, speed: 0, damageCooldown: 0, facing: peer.facing, stride: peer.stride, walking: peer.walking }, "beginner", false);
+  context.restore();
+  context.save();
+  const label = away ? `${peer.name} · ${mudflatCoopStatusLabel("away")}` : peer.status === "playing" ? peer.name : `${peer.name} · ${mudflatCoopStatusLabel(peer.status)}`;
+  context.font = "900 12px system-ui"; context.textAlign = "center"; context.lineWidth = 4; context.strokeStyle = "rgba(18,24,26,.82)"; context.fillStyle = peer.color;
+  context.strokeText(label, point.x, point.y - 44); context.fillText(label, point.x, point.y - 44);
+  if (peer.status === "playing" && peer.maxHp > 0) {
+    const ratio = Math.max(0, Math.min(1, peer.hp / peer.maxHp));
+    context.fillStyle = "rgba(18,24,26,.72)"; context.fillRect(point.x - 21, point.y - 39, 42, 6);
+    context.fillStyle = ratio > .35 ? "#7fe0a4" : "#ff8f7a"; context.fillRect(point.x - 20, point.y - 38, 40 * ratio, 4);
+  }
+  context.restore();
+}
+
+// 같이 하기: 화면 밖에 있는 동료·베이스캠프 쪽을 화면 가장자리의 화살표와 이름으로 알려 준다.
+function drawCoopEdgeArrow(context: CanvasRenderingContext2D, width: number, height: number, point: Point, label: string, color: string) {
+  if (point.x >= 0 && point.x <= width && point.y >= 0 && point.y <= height) return;
+  const centerX = width / 2; const centerY = height / 2;
+  const deltaX = point.x - centerX; const deltaY = point.y - centerY;
+  const distance = Math.hypot(deltaX, deltaY) || 1;
+  const dirX = deltaX / distance; const dirY = deltaY / distance;
+  const reachX = (width / 2 - 30) / Math.max(.0001, Math.abs(dirX));
+  const reachY = (dirY < 0 ? centerY - 132 : height - centerY - 44) / Math.max(.0001, Math.abs(dirY));
+  const reach = Math.max(40, Math.min(reachX, reachY));
+  const x = centerX + dirX * reach; const y = centerY + dirY * reach;
+  context.save();
+  context.translate(x, y);
+  context.save();
+  context.rotate(Math.atan2(dirY, dirX));
+  context.fillStyle = color; context.strokeStyle = "rgba(18,24,26,.85)"; context.lineWidth = 3; context.lineJoin = "round";
+  context.beginPath(); context.moveTo(14, 0); context.lineTo(-9, -10); context.lineTo(-4, 0); context.lineTo(-9, 10); context.closePath();
+  context.stroke(); context.fill();
+  context.restore();
+  const text = `${label} ${Math.max(1, Math.round(distance / 10))}m`;
+  context.font = "900 11px system-ui"; context.textAlign = dirX > .35 ? "right" : dirX < -.35 ? "left" : "center";
+  const textX = dirX > .35 ? -18 : dirX < -.35 ? 18 : 0; const textY = dirY > .35 ? -16 : dirY < -.35 ? 24 : (dirX > 0 ? -16 : -16);
+  context.lineWidth = 4; context.strokeStyle = "rgba(18,24,26,.85)"; context.fillStyle = color;
+  context.strokeText(text, textX, textY); context.fillText(text, textX, textY);
+  context.restore();
 }
 
 function makeRuntime(campaign: Campaign, seed = createMudflatSeed()): Runtime {
@@ -2398,6 +2459,10 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
   // 오늘의 갯벌은 이어하기 저장을 하지 않으므로 런타임 저장 형식에 넣지 않고 ref로만 둔다.
   const dailyRivalRef = useRef<MudflatDailyRival | null>(null);
   const dailyPaceRef = useRef<number[]>([]);
+  // 같이 하기(시험판): 방 연결. 루프는 ref로 읽고, 화면(결과)은 state로 그린다. 오늘의 갯벌처럼 이어하기 저장을 하지 않는다.
+  const coopRef = useRef<MudflatCoopSession | null>(null);
+  const [coopSession, setCoopSession] = useState<MudflatCoopSession | null>(null);
+  const [coopResult, setCoopResult] = useState<MudflatCoopResult | null>(null);
   const supervisorRef = useRef(false);
   const supervisorDecisionRef = useRef<SupervisorDecisionState>(createSupervisorDecisionState());
   const supervisorLastDamageRef = useRef("피해 누적");
@@ -2681,7 +2746,7 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
 
   const persistActiveRun = useCallback(() => {
     if (supervisorRef.current) return true;
-    if (dailyChallengeRef.current) return true;
+    if (dailyChallengeRef.current || coopRef.current) return true;
     const runtime = runtimeRef.current;
     if (!runtime || runtime.ended || runtime.player.hp <= 0 || !campaignRef.current) return false;
     const success = writeMudflatRun(campaignRef.current, runtime, choicesRef.current.map((item) => item.id), sequenceRef.current, undefined, stageEntryRef.current ?? campaignRef.current);
@@ -2720,13 +2785,15 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
         rival = { mine: target.mine, name: target.displayName, score: rivalScore, diff: score - rivalScore };
       }
     }
+    const coop = coopRef.current;
+    const team = coop ? { ...coop.team({ status: "playing", score, caught: runtime.caught, level: runtime.level }), offline: coop.connection !== "open" } : null;
     setHud({
       mode: runtime.mode,
       stage: runtime.stage, elapsed: runtime.elapsed, hp: runtime.player.hp, maxHp: runtime.player.maxHp, level: runtime.level,
       xp: runtime.xp, nextXp: runtime.nextXp, caught: runtime.caught, catchCapacity: mudflatCatchCapacity(runtime.equipment.cooler ?? 0), rocksFlipped: runtime.rocksFlipped,
       storedSkillCount: runtime.mode === "normal" ? mudflatSelectableSkillIds(runtime.skillInventory).filter((id) => !runtime.activeSkills.includes(id)).length : 0,
       xpCollecting: runtime.xpCollectLife > 0, tutorialActive: firstMoveGuideActive(runtime), mosquitoRepellent: (runtime.equipment[MOSQUITO_REPELLENT_KEY] ?? 0) > 0,
-      score, rival,
+      score, rival, team: team ? { players: team.players, score: team.score, offline: team.offline } : null,
       // levels는 지금 작동하는 기술(기본 + 활성)만, inventoryLevels는 보관한 기술까지 포함한 기술 인벤토리 전체다.
       levels: { ...runtime.levels }, inventoryLevels: { ...runtime.skillInventory }, basket: { ...runtime.basket }, bossCaught: runtime.bossCaught, charges: skillCharges(runtime),
     });
@@ -2839,6 +2906,31 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
     resetMovementInput(); runtimeRef.current = runtime; snapshot(runtime); setChoices([]); setSelectedSkillId(null); setScreen("running"); setRunId((value) => value + 1);
   };
 
+  // 같이 하기(시험판): 방장이 고른 단계를 오늘의 갯벌과 같은 고정 장비로 시작한다. 생물은 각자 자기 주변에 만들므로 시드를 사람마다 다르게 쓴다.
+  // 베이스캠프는 출발점에 고정해 처음부터 보이게 한다(팀이 돌아올 기준점). 일반 원정·오늘의 갯벌 저장과 섞이지 않는다.
+  const beginCoopRun = ({ session, game }: MudflatCoopStart) => {
+    defeatRetryRef.current = null;
+    stageEntryRef.current = null;
+    dailyChallengeRef.current = null; dailyRivalRef.current = null; dailyPaceRef.current = [];
+    coopRef.current = session; setCoopSession(session); setCoopResult(null);
+    const baseCampaign = createCampaign("beginner", "normal", game.stage);
+    const coopCampaign: Campaign = {
+      ...baseCampaign,
+      levels: { ...baseCampaign.levels, tongs: 2, digging: 2, boots: 2, basket: 1 },
+      activeSkills: ["boots", "basket"],
+      equipment: { ...baseCampaign.equipment, headlamp: 3, cooler: 3, vest: 1, gloves: 1, waders: 2 },
+    };
+    const runtime = makeRuntime(coopCampaign, mudflatCoopSeed(game.seed, session.selfId));
+    runtime.firstMoveGuide = null;
+    runtime.baseCamp = { ...BASE_CAMP }; runtime.baseCampGuideShown = true;
+    const startAngle = session.selfId * Math.PI / 2;
+    runtime.player.x = Math.cos(startAngle) * 46; runtime.player.y = Math.sin(startAngle) * 46;
+    campaignRef.current = coopCampaign;
+    setCampaign(null);
+    setCharacterId("beginner");
+    resetMovementInput(); runtimeRef.current = runtime; snapshot(runtime); setChoices([]); setSelectedSkillId(null); setScreen("running"); setRunId((value) => value + 1);
+  };
+
   const continueActiveRun = () => {
     const saved = readActiveRun();
     if (!saved) { setSavedRun(null); setSaveError("저장된 진행 상황을 불러올 수 없습니다."); return; }
@@ -2895,9 +2987,23 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
     return true;
   }, [resetMovementInput, setChoices, snapshot, submitDailyRecord]);
 
+  // 같이 하기: 내 원정이 끝나면(쓰러짐·귀환·도중에 나가기) 결과 화면으로 가고, 연결은 유지해 동료의 진행을 계속 받는다.
+  const finishCoopRun = useCallback((runtime: Runtime, completed: boolean) => {
+    const coop = coopRef.current;
+    if (!coop) return false;
+    runtime.ended = true; runtime.paused = true; snapshot(runtime);
+    const self = mudflatCoopSelfState(runtime, completed ? "returned" : "down");
+    coop.finish(self);
+    setCoopResult({ completed, stage: runtime.stage, score: self.score, caught: self.caught, level: self.level, elapsed: runtime.elapsed });
+    resetMovementInput();
+    runtimeRef.current = null; campaignRef.current = null; setCampaign(null); setChoices([]); setSelectedSkillId(null); setRunId(0); setExitOpen(false); setScreen("coop-result");
+    return true;
+  }, [resetMovementInput, setChoices, snapshot]);
+
   const endRun = useCallback((runtime: Runtime) => {
     if (runtime.ended) return;
     if (finishDailyRun(runtime, false)) return;
+    if (finishCoopRun(runtime, false)) return;
     if (supervisorRef.current) {
       defeatRetryRef.current = null;
       runtime.ended = true; runtime.paused = true; snapshot(runtime);
@@ -2932,11 +3038,12 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
     setCampaign(null);
     setSavedCampaign(null);
     setScreen("defeat");
-  }, [appendSupervisorEvent, best, discardActiveRun, finishDailyRun, snapshot]);
+  }, [appendSupervisorEvent, best, discardActiveRun, finishCoopRun, finishDailyRun, snapshot]);
 
   const completeStage = useCallback((runtime: Runtime) => {
     if (runtime.ended) return;
     if (finishDailyRun(runtime, true)) return;
+    if (finishCoopRun(runtime, true)) return;
     runtime.ended = true; runtime.paused = true; snapshot(runtime);
     const score = mudflatFinalScore({ catchScore: runtime.catchScore, caught: runtime.caught, elapsed: runtime.elapsed, bossCaught: runtime.bossCaught });
     if (!supervisorRef.current && score > best) { setBest(score); window.localStorage.setItem(BEST_KEY, String(score)); }
@@ -3382,6 +3489,8 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
       if (safeDamage <= 0 || creature.hp <= 0) return;
       const hitPoint = { x: creature.x, y: creature.y };
       creature.hp -= safeDamage;
+      // 같이 하기: 남이 맡은 생물이면 피해량을 주인에게 보낸다(주인이 체력을 깎는다).
+      if (creature.coopOwner !== undefined) coopRef.current?.hit(creature, safeDamage);
       creature.hitFlash = Math.max(creature.hitFlash, hitFlash);
       if (creature.uncollectible && creature.eventKind === "jellyfish" && creature.hp <= 0) {
         const awayX = creature.x - runtime.player.x;
@@ -3467,6 +3576,8 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
     const damagePlayer = (damage: number, color = PLAYER_DAMAGE_TEXT_COLOR, reason = "피해 누적", blockable = true) => {
       const safeDamage = Math.max(0, Math.round((Number(damage) || 0) * 100) / 100);
       if (!safeDamage || runtime.deathClock !== undefined) return false;
+      // 같이 하기: 기술을 고르거나 멈춰 둔 동안에는 세상이 계속 돌아가므로, 그동안은 피해를 받지 않는다.
+      if (coopRef.current && runtime.paused) return false;
       if (blockable && tryGuardBasketBlock(reason)) return false;
       if (supervisorRef.current) supervisorLastDamageRef.current = reason;
       runtime.player.hp = Math.max(0, runtime.player.hp - safeDamage);
@@ -3596,6 +3707,9 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
       if (defeated.length) {
         const catchCapacity = mudflatCatchCapacity(runtime.equipment.cooler ?? 0);
         for (const item of defeated) {
+          // 같이 하기: 내 생물을 동료가 잡았으면 조과·경험치는 동료 몫이다. 남의 생물을 내가 잡았으면 주인이 뺄 때까지 다시 만들지 않게 표시한다.
+          if (item.coopTaken) { runtime.bursts.push({ id: sequenceRef.current++, x: item.x, y: item.y, life: .5, maxLife: .5, color: item.color, size: item.size, kind: "harvest" }); continue; }
+          if (item.coopOwner !== undefined) coopRef.current?.taken(item);
           if (runtime.caught < catchCapacity) {
             runtime.caught += 1; runtime.catchScore += item.score;
             runtime.basket[item.type] = (runtime.basket[item.type] ?? 0) + 1;
@@ -3614,7 +3728,40 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
     };
 
     const update = (dt: number, width: number, height: number) => {
-      if (runtime.paused || runtime.ended) return;
+      // 같이 하기에서는 한 사람이 멈춰도 세상이 멈추지 않는다. 기술 선택·일시정지 중에는 내 캐릭터만 멈추고 피해를 받지 않는다(coopHold).
+      const coop = coopRef.current;
+      const coopHold = Boolean(coop) && runtime.paused;
+      if (runtime.ended || (runtime.paused && !coop)) return;
+      let creatureLoad = runtime.creatures.length;
+      if (coop) {
+        // 받은 내용 반영: 남이 맡은 생물 목록, 내 생물이 동료에게 맞은 피해, 원정 시계, 팀 공용 대피처.
+        const synced = coop.sync(runtime.creatures, () => sequenceRef.current++);
+        runtime.creatures = synced.creatures;
+        for (const hit of synced.hits) {
+          const target = runtime.creatures.find((creature) => creature.id === hit.id && creature.coopOwner === undefined);
+          if (!target || target.hp <= 0) continue;
+          target.hp -= hit.damage; target.hitFlash = Math.max(target.hitFlash, .12);
+          if (target.hp > 0) continue;
+          if (!target.uncollectible) { target.coopTaken = true; continue; }
+          // 잡을 수 없는 생물(해파리)은 때린 동료에게서 멀리 밀려나 체력을 되찾는다.
+          const hitter = coop.peers.get(hit.from);
+          const awayAngle = hitter ? Math.atan2(target.y - hitter.y, target.x - hitter.x) : target.movementAngle;
+          target.x += Math.cos(awayAngle) * 470; target.y += Math.sin(awayAngle) * 470;
+          target.hp = target.maxHp; target.movementAngle = awayAngle;
+        }
+        if (synced.bossSeen) runtime.bossSpawned = true;
+        coop.advance(dt);
+        const latestElapsed = coop.latestElapsed();
+        if (latestElapsed - runtime.elapsed > .6) runtime.elapsed = latestElapsed;
+        const sharedHill = coop.authorityHill();
+        if (sharedHill && sharedHill.cycle >= 0 && (sharedHill.cycle > runtime.lastHillCycle
+          || (sharedHill.cycle === runtime.lastHillCycle && Math.hypot(sharedHill.x - runtime.safeZone.x, sharedHill.y - runtime.safeZone.y) > 2))) {
+          runtime.lastHillCycle = sharedHill.cycle; runtime.safeZone = { x: sharedHill.x, y: sharedHill.y }; runtime.safeZoneTransition = .72;
+        }
+        let ownedCreatures = 0;
+        for (const creature of runtime.creatures) if (creature.coopOwner === undefined) ownedCreatures += 1;
+        creatureLoad = mudflatCoopCreatureLoad(ownedCreatures, coop.playerCount());
+      }
       const tutorialActiveAtFrame = firstMoveGuideActive(runtime);
       if (tutorialActiveAtFrame) runtime.tutorialElapsed += dt;
       else {
@@ -3780,6 +3927,7 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
         // 사망 연출 중에는 감독 AI도 움직이지 않는다.
         if (runtime.deathClock !== undefined) { inputX = 0; inputY = 0; }
       }
+      if (coopHold) { inputX = 0; inputY = 0; }
       const inputLength = Math.hypot(inputX, inputY);
       if (inputLength > 1) { inputX /= inputLength; inputY /= inputLength; }
       const tideSurge = stageTide.fill;
@@ -3898,9 +4046,10 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
       if (!tide.active && stageProfile.safeZone !== "none" && stageProfile.tideInterval > 0) {
         const hillCycle = stageTide.cycle;
         const afterTide = hillCycle === 0 ? runtime.elapsed >= 7 : stageTide.settled;
-        if (afterTide && hillCycle > runtime.lastHillCycle) {
+        // 같이 하기: 대피처는 팀에 하나다. 정하는 사람만 팀 한가운데를 기준으로 놓고, 나머지는 받은 자리를 쓴다(update 첫머리).
+        if (afterTide && hillCycle > runtime.lastHillCycle && (!coop || coop.isAuthority())) {
           runtime.lastHillCycle = hillCycle;
-          runtime.safeZone = nextHillPosition(runtime.player, runtime.stage, hillCycle);
+          runtime.safeZone = nextHillPosition(coop ? coop.hillOrigin(runtime.player) : runtime.player, runtime.stage, hillCycle);
           runtime.safeZoneTransition = .72;
         }
         runtime.safeZoneTransition = Math.max(0, runtime.safeZoneTransition - dt);
@@ -3983,7 +4132,7 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
           runtime.spawnClock = mudflatStageSpawnInterval(runtime.stage, runtime.mode, regularInterval);
         }
         runtime.spawnClock -= dt;
-        if (runtime.spawnClock <= 0 && runtime.creatures.length < MUDFLAT_CREATURE_LIMIT) {
+        if (runtime.spawnClock <= 0 && creatureLoad < MUDFLAT_CREATURE_LIMIT) {
           spawnCreature(width, height);
           const regularInterval = mudflatSpawnInterval(runtime.elapsed, runtime.mode) * stageStats.spawnIntervalMultiplier;
           runtime.spawnClock = mudflatStageSpawnInterval(runtime.stage, runtime.mode, regularInterval);
@@ -4018,12 +4167,12 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
         }
         if (runtime.stage >= 6) {
           runtime.swarmClock -= dt;
-          if (runtime.swarmClock <= 0 && runtime.creatures.length < MUDFLAT_SWARM_CREATURE_LIMIT) {
+          if (runtime.swarmClock <= 0 && creatureLoad < MUDFLAT_SWARM_CREATURE_LIMIT) {
             spawnSeafoodSwarm(width, height);
             runtime.swarmClock = mudflatSeafoodSwarmInterval(runtime.stage, runtimeRandom(runtime), runtimeRandom(runtime));
           }
         }
-        if (!runtime.bossSpawned && runtime.elapsed >= runtime.bossSpawnAt) {
+        if (!runtime.bossSpawned && runtime.elapsed >= runtime.bossSpawnAt && (!coop || coop.isAuthority())) {
           runtime.bossSpawned = true; spawnCreature(width, height, true);
           if (supervisorRef.current) appendSupervisorEvent("boss-spawned", "대왕 박하지 등장", runtime);
         }
@@ -4066,6 +4215,33 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
       }
       for (const creature of runtime.creatures) {
         if (creature.hp <= 0) continue;
+        if (creature.coopOwner !== undefined) {
+          // 같이 하기: 남이 맡은 생물은 주인이 움직인다. 받은 위치로 부드럽게 옮기고, 내게 닿았는지만 본다.
+          // 넉백은 주인만 계산하므로, 내 뻘권이 미뤄 둔 피해는 바로 주고 밀림 상태는 지운다.
+          if (creature.knockbackLife !== undefined || creature.knockbackDelay !== undefined || creature.knockbackPendingDamage !== undefined) {
+            const pendingDamage = creature.knockbackPendingDamage ?? 0;
+            delete creature.knockbackPendingDamage; delete creature.knockbackDelay; delete creature.knockbackLife; delete creature.knockbackX; delete creature.knockbackY;
+            delete creature.knockbackDamage; delete creature.knockbackRockBonus; delete creature.knockbackChain;
+            if (pendingDamage > 0) damageCreature(creature, pendingDamage, .2);
+            if (creature.hp <= 0) continue;
+          }
+          const remoteX = creature.x;
+          const blend = Math.min(1, dt * 10);
+          creature.x += ((creature.coopX ?? creature.x) - creature.x) * blend; creature.y += ((creature.coopY ?? creature.y) - creature.y) * blend;
+          if (Math.abs(creature.x - remoteX) > .05) creature.facing = creature.x > remoteX ? 1 : -1;
+          creature.age += dt;
+          if ((creature.emergeSeconds ?? 0) > 0) creature.emergeSeconds = Math.max(0, (creature.emergeSeconds ?? 0) - dt);
+          creature.saltHit = Math.max(0, creature.saltHit - dt); creature.hitFlash = Math.max(0, creature.hitFlash - dt);
+          if (!inBaseCamp && isCreatureRevealed(creature) && (creature.emergeSeconds ?? 0) <= 0 && !bossAirborne(creature)
+            && Math.hypot(runtime.player.x - creature.x, runtime.player.y - creature.y) < creature.size + 17) {
+            touching = true;
+            touchingCreature = creature;
+            if (creature.type === "pufferfish" || creature.type === "king-crab") bleedingCreatureTouching = true;
+            if (creature.type === "pufferfish") pufferTouching = true;
+            if (creature.eventKind === "jellyfish") runtime.jellyPoisonSeconds = Math.max(runtime.jellyPoisonSeconds, 4);
+          }
+          continue;
+        }
         if ((creature.knockbackDelay ?? 0) > 0) {
           // 뻘권 주먹이 아직 뻗는 중: 평소대로 움직이다가 주먹이 닿는 순간부터 밀린다.
           creature.knockbackDelay = Math.max(0, (creature.knockbackDelay ?? 0) - dt);
@@ -4075,7 +4251,10 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
         if (creature.eventLife !== undefined) creature.eventLife -= dt;
         if ((creature.emergeSeconds ?? 0) > 0) creature.emergeSeconds = Math.max(0, (creature.emergeSeconds ?? 0) - dt);
         const previousX = creature.x;
-        const dx = runtime.player.x - creature.x; const dy = runtime.player.y - creature.y; const distance = Math.hypot(dx, dy) || 1;
+        // 같이 하기: 내가 맡은 생물은 나와 동료 중 가까운 쪽을 쫓는다. 닿았는지는 항상 내 캐릭터 기준(selfDistance)으로 본다.
+        const chaseTarget: Point = coop ? coop.nearestPlayer(creature, runtime.player) : runtime.player;
+        const dx = chaseTarget.x - creature.x; const dy = chaseTarget.y - creature.y; const distance = Math.hypot(dx, dy) || 1;
+        const selfDistance = chaseTarget === runtime.player ? distance : Math.hypot(runtime.player.x - creature.x, runtime.player.y - creature.y) || 1;
         const revealed = isCreatureRevealed(creature);
         const activeMovement = creature.requiresHeadlamp && !revealed ? "wander"
           : creature.eventKind === "puffer-rush" ? "chase"
@@ -4133,7 +4312,7 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
         if (runtime.baseCampGuideShown) keepCreatureOutsideBaseCamp(creature, runtime.baseCamp, runtime.stage);
         if (Math.abs(creature.x - previousX) > .001) creature.facing = creature.x > previousX ? 1 : -1;
         creature.saltHit = Math.max(0, creature.saltHit - dt); creature.hitFlash = Math.max(0, creature.hitFlash - dt);
-        if (!inBaseCamp && revealed && (creature.emergeSeconds ?? 0) <= 0 && !bossAirborne(creature) && distance < creature.size + 17) {
+        if (!inBaseCamp && revealed && (creature.emergeSeconds ?? 0) <= 0 && !bossAirborne(creature) && selfDistance < creature.size + 17) {
           touching = true;
           touchingCreature = creature;
           if (creature.type === "pufferfish" || creature.type === "king-crab") bleedingCreatureTouching = true;
@@ -4143,7 +4322,7 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
       }
       const headlampRetentionDistance = Math.max(Math.hypot(width, height) * 1.15, mudflatHeadlampDiscoveryRange(runtime.equipment.headlamp ?? 0) + 360);
       runtime.creatures = runtime.creatures.filter((creature) => (creature.eventLife === undefined || creature.eventLife > 0)
-        && (!creature.requiresHeadlamp || Math.hypot(creature.x - runtime.player.x, creature.y - runtime.player.y) <= headlampRetentionDistance));
+        && (!creature.requiresHeadlamp || creature.coopOwner !== undefined || Math.hypot(creature.x - runtime.player.x, creature.y - runtime.player.y) <= headlampRetentionDistance));
       if (bleedingCreatureTouching) {
         const bleed = mudflatPufferBleedOnContact(runtime.bleedSeconds, runtime.bleedTickClock, runtime.equipment.vest ?? 0);
         runtime.bleedSeconds = bleed.seconds; runtime.bleedTickClock = bleed.tickClock;
@@ -4885,7 +5064,7 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
       runtime.clamReveals = runtime.clamReveals.filter((item) => item.life > 0);
       for (const label of runtime.floatTexts) { label.life -= dt; label.y -= 28 * dt; }
       runtime.floatTexts = runtime.floatTexts.filter((item) => item.life > 0);
-      if (runtime.xp >= runtime.nextXp) {
+      if (runtime.xp >= runtime.nextXp && !coopHold) {
         runtime.xp -= runtime.nextXp; runtime.level += 1; runtime.nextXp = Math.floor(runtime.nextXp * 1.24 + 4); runtime.paused = true;
         const nextChoices = mudflatUpgradeChoices(runtime.level, runtime.skillInventory, runtime.mode, Math.random, runtime);
         if (nextChoices.length) { setChoices(nextChoices); setScreen("upgrade"); if ("vibrate" in navigator) navigator.vibrate([30, 30, 30]); }
@@ -5109,6 +5288,13 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
       const lumiTongReach = !inBaseCamp && runtime.mode === "normal" && (runtime.levels.tongs ?? 0) > 0 ? mudflatTongStats(runtime.levels.tongs).reach : 0;
       // 사망 연출: 첫 1초 동안 바라보던 반대쪽으로 넘어지며(90°까지 기울고 살짝 가라앉음) 그 뒤로는 쓰러진 채 둔다.
       const fall = runtime.deathClock !== undefined ? deathFallPose(runtime.deathClock, runtime.player.facing) : null;
+      // 같이 하기: 동료를 내 캐릭터보다 먼저 그린다(겹치면 내가 위).
+      const coopView = coopRef.current;
+      const coopActivePeers = coopView ? new Set(coopView.activePeers()) : null;
+      if (coopView) for (const peer of coopView.peers.values()) {
+        if (!peer.positioned || peer.status === "lobby") continue;
+        drawCoopPeer(context, screenPoint(peer), peer, peer.status === "playing" && !coopActivePeers?.has(peer));
+      }
       context.save();
       if (fall) { context.translate(width / 2, height / 2 + fall.sink); context.rotate(fall.rotate); context.translate(-width / 2, -height / 2); }
       if (lumiArt) drawLumiGatherer(context, width / 2, height / 2, runtime.lumiMotion, lumiArt,
@@ -5286,6 +5472,11 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
         }
       }
       if (returnTide.guideVisible) drawBaseCampDirectionGuide(context, width, height, runtime.player, runtime.baseCamp, returnTide.active);
+      // 같이 하기: 화면 밖의 동료와 출발점 베이스캠프 쪽을 가장자리 화살표로 알려 준다.
+      if (coopView) {
+        drawCoopEdgeArrow(context, width, height, screenPoint(runtime.baseCamp), "베이스캠프", "#ffe2a0");
+        for (const peer of coopActivePeers ?? []) drawCoopEdgeArrow(context, width, height, screenPoint(peer), peer.name, peer.color);
+      }
       if (!tutorialActive && runtime.elapsed < 4.5) {
         const alpha = Math.min(1, runtime.elapsed * 2, (4.5 - runtime.elapsed) * 1.5);
         context.save(); context.globalAlpha = alpha; context.fillStyle = "rgba(21,27,29,.9)"; roundedRect(context, 18, height - 155, width - 36, 118, 22); context.fill();
@@ -5343,6 +5534,8 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
       }
       update(runtime.deathClock !== undefined ? dt * DEATH_SLOW_MOTION : dt, size.width, size.height); draw(size.width, size.height); hudClock += dt;
       if (hudClock >= .1) { hudClock = 0; snapshot(runtime); }
+      // 같이 하기: 정해진 간격으로 내 상태와 내가 맡은 생물을 동료에게 보낸다.
+      if (coopRef.current && !runtime.ended) coopRef.current.publish(dt, mudflatCoopSelfState(runtime, "playing"), runtime.creatures);
       // 오늘의 갯벌: 화면에 생물이 가장 많았던 순간을 공유 이미지용으로 잡아 둔다. 기록을 넘을 때만, 많아야 1초에 한 번
       // 캔버스를 한 장 복사하므로 부담이 없다. 쓰러지는 연출 중에는 잡지 않는다(쓰러진 판은 마지막 화면을 쓴다).
       if (dailyChallengeRef.current && runtime.deathClock === undefined && !runtime.paused) {
@@ -5647,6 +5840,7 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
   };
   const reset = () => {
     supervisorRef.current = false;
+    coopRef.current?.close(); coopRef.current = null; setCoopSession(null); setCoopResult(null);
     defeatRetryRef.current = null; stageEntryRef.current = null; dailyChallengeRef.current = null; dailyRivalRef.current = null; dailyPaceRef.current = []; runtimeRef.current = null; campaignRef.current = null;
     setExpeditionOutcome(null);
     resetMovementInput(); setRunId(0); setExitOpen(false); setCampaign(null); setDailyResult(null); setDailyScene(null); setDailyChallengeActive(false); setSupervisorActive(false); setSupervisorClears(0);
@@ -5671,6 +5865,12 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
     if (dailyRuntime && !dailyRuntime.ended) {
       finishDailyRun(dailyRuntime, false);
       if (destination === "home") onExit();
+      return;
+    }
+    const coopRuntime = coopRef.current ? runtimeRef.current : null;
+    if (coopRuntime && !coopRuntime.ended) {
+      finishCoopRun(coopRuntime, false);
+      if (destination === "home") { coopRef.current?.close(); coopRef.current = null; onExit(); }
       return;
     }
     // Never navigate away after a failed save and silently lose the run.
@@ -5810,6 +6010,7 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
         <button className="ms-seafood-guide-open" type="button" aria-label="해산물 도감 열기" onClick={() => setSeafoodGuideOpen(true)}>해산물 도감 <span aria-hidden="true">↗</span></button>
         <MudflatDailyChallengePanel onStart={beginDailyChallenge} hasActiveRun={Boolean(savedRun)} />
         <MudflatExpeditionRankingPanel />
+        <MudflatCoopPanel onStart={beginCoopRun} />
         {savedCampaign && !savedRun && <details className="ms-setup-details ms-saved-expedition">
           <summary><span><small>SAVED EXPEDITION</small><b>저장된 원정 이어하기</b></span><i>⌄</i></summary>
           <button type="button" className="ms-continue" onClick={continueCampaign}><span><b>{savedCampaign.stage}단계 정비 화면</b><em>{savedCampaign.coins.toLocaleString()}코인 · LV.{savedCampaign.level}</em></span><strong>→</strong></button>
@@ -5841,6 +6042,8 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
       {seafoodGuideLayer}
     </main>
   );
+
+  if (screen === "coop-result" && coopResult && coopSession) return <MudflatCoopResultPanel session={coopSession} result={coopResult} onBack={reset} />;
 
   if (screen === "daily-result" && dailyResult) return <MudflatDailyResultPanel result={dailyResult} scene={dailyScene} onBack={reset} onRetrySubmit={() => submitDailyRecord(dailyResult)} />;
 
@@ -6053,5 +6256,5 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
       </div>
     </section></div>
   ) : null;
-  return <main className={`ms-shell ms-game${hud.mode === "kids" ? " ms-kids-game" : ""}${supervisorActive ? " ms-supervisor-game" : ""}`}><header className="ms-game-head"><button onClick={openExitDialog} aria-label="나가기 선택">←</button><div className="ms-hud-title"><small>STAGE {hud.stage} · {activeStageProfile.name}</small><b>{formatClock(hud.elapsed)}</b></div><div className="ms-hud-score">{hud.rival ? <small className={`ms-hud-rival ${hud.rival.diff >= 0 ? "is-ahead" : "is-behind"}`} aria-label={`같은 시점 ${hud.rival.mine ? "내 최고 기록" : `1위 ${hud.rival.name}`} ${hud.rival.score.toLocaleString()}점 · 내 점수와의 차이 ${mudflatDailyPaceDiffLabel(hud.rival.diff)}`}>{hud.rival.mine ? "내 최고" : "1위"} {hud.rival.score.toLocaleString()} · <em>{mudflatDailyPaceDiffLabel(hud.rival.diff)}</em></small> : <small>SCORE</small>}<b>{hud.score.toLocaleString()}</b></div><button onClick={pause} aria-label="일시정지">Ⅱ</button></header><section className="ms-canvas-wrap"><canvas ref={canvasRef} onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerEnd} onPointerCancel={pointerEnd} onLostPointerCapture={pointerEnd} aria-label={supervisorActive ? "AI 감독모드로 자동 진행 중인 해루질럿 게임 화면" : "해루질럿 게임 화면. 아무 곳이나 누르고 드래그해 이동합니다."} /><div className="ms-hud-bars" data-xp-collecting={hud.xpCollecting || undefined}><div className="hp"><span>체력</span><i><b style={{ width: `${hpWidth}%` }} /></i><em>{Math.floor(hud.hp)} / {Math.floor(hud.maxHp)}</em></div><div className="xp"><span>LV.{hud.level}</span><i><b style={{ width: `${xpWidth}%` }} /></i><em>{hud.xp} / {hud.nextXp}</em></div>{activeObjectiveProgress && <div className="goal" data-complete={activeObjectiveProgress.complete || undefined} role="status" aria-label={`보조 목표 ${activeObjectiveProgress.label} · ${activeObjectiveProgress.text}`}><span>목표</span><i><b style={{ width: `${Math.round(activeObjectiveProgress.ratio * 100)}%` }} /></i><em>{activeObjectiveProgress.text}</em></div>}</div>{supervisorActive && <aside className="ms-supervisor-status" role="status" aria-live="polite"><small>AI SUPERVISOR · {supervisorClears}단계 완료</small><b>{supervisorIntent}</b><span>실제 피해 판정 · 레벨업 선택만 직접 진행</span><button type="button" onClick={copySupervisorLog}>{supervisorLogCopyStatus || "플레이 로그 복사"}</button></aside>}{hud.mode === "normal" && <div className="ms-base-tools" aria-label="기본 채집 도구">{fixedNormalSkills.map((skill) => <button type="button" key={skill.id} onClick={() => setSelectedSkillId(skill.id)}><i>{skill.icon}</i><span>{GENERAL_SKILL_LABELS[skill.id] ?? skill.name} <em>Lv.{hud.levels[skill.id] ?? 0}</em></span></button>)}</div>}<div className="ms-caught"><b>채집 {hud.caught}</b><span>(최대 {hud.catchCapacity})</span></div>{!supervisorActive && <div className="ms-touch-hint">아무 곳이나 누르고 드래그</div>}{hud.tutorialActive && <button type="button" className="ms-tutorial-skip" onClick={skipFirstMoveGuide}>튜토리얼 건너뛰기</button>}</section><section className={`ms-tools${hud.mode === "kids" ? " ms-kids-tools" : ""}`} aria-label="선택 기술">{hud.mode === "normal" ? <>{normalSkills.map((skill) => { const charge = hud.charges[skill.id]; return <button type="button" key={skill.id} className={charge ? (charge.ready ? "is-charging is-ready" : "is-charging") : undefined} style={charge ? { "--ms-charge": charge.fill } as CSSProperties : undefined} onClick={() => setSelectedSkillId(skill.id)} aria-label={`${skill.name} 상세 보기${charge ? (charge.ready ? " · 준비됨" : ` · 충전 ${Math.round(charge.fill * 100)}%`) : ""}`}><i>{skill.icon}</i><b>{GENERAL_SKILL_LABELS[skill.id] ?? skill.name}</b><em>Lv.{hud.levels[skill.id] ?? 0}</em></button>; })}{Array.from({ length: Math.max(0, 6 - normalSkills.length) }, (_, index) => <span className="ms-tool-empty" key={`empty-${index}`} aria-label="비어 있는 선택 기술 칸">+</span>)}</> : <><span><i>⌁</i><b>{MUDFLAT_UPGRADES.find((skill) => skill.id === "hoe")?.name}</b><em>Lv.{hud.levels.hoe ?? 0}</em></span><span><i>◇</i><b>{MUDFLAT_UPGRADES.find((skill) => skill.id === "net")?.name}</b><em>Lv.{hud.levels.net ?? 0}</em></span><span><i>✦</i><b>소금 결정의 정령</b><em>Lv.{hud.levels.salt ?? 0}</em></span><span><i>≫</i><b>장화</b><em>Lv.{hud.levels.boots ?? 0}</em></span><span><i>◉</i><b>쓸어담기</b><em>Lv.{hud.levels.basket ?? 0}</em></span></>}</section>{lumiLoadingLayer}{selectedSkill && selectedSkillDetail && <aside className="ms-skill-detail" role="dialog" aria-label={`${selectedSkill.name} 상세`}><button type="button" aria-label="기술 상세 닫기" onClick={() => setSelectedSkillId(null)}>×</button><i>{selectedSkill.icon}</i><div><small>{MUDFLAT_FIXED_GENERAL_SKILL_IDS.includes(selectedSkill.id) ? "기본 채집 도구" : "선택 기술"} · Lv.{hud.levels[selectedSkill.id] ?? 0}</small><b>{selectedSkill.name}</b><p>{selectedSkillDetail.current}</p><strong>{selectedSkillDetail.next}</strong></div></aside>}{screen === "upgrade" && !swapIncoming && <div className="ms-layer"><section><small>{supervisorActive ? "SUPERVISOR PAUSED" : `LEVEL ${hud.level}`}</small><h2>새 채집 기술을 고르세요</h2><p>{supervisorActive ? "기술을 선택하면 AI가 관전을 계속합니다." : `선택 기술 ${normalSkills.length} / 6 · 집게와 호미질은 기본 기술입니다.`}</p><div>{choices.map((item) => { const owned = hud.inventoryLevels[item.id] ?? 0; const stored = hud.mode === "normal" && owned > 0 && !(item.id in hud.levels); return <button key={item.id} className={stored ? "is-stored" : undefined} onClick={() => chooseUpgrade(item.id)}><i>{item.icon}</i><span><b>{item.name}</b>{stored && <strong className="ms-choice-stored">보관 중 · 레벨 이어서 활성화</strong>}<small>{item.description}</small></span><em>Lv.{owned} → Lv.{owned + 1}</em></button>; })}</div><button type="button" className="ms-reroll" disabled={!canReroll} onClick={rerollUpgradeChoices}>새로고침 · 최대 체력 20% ({rerollCost}) 사용</button><small className="ms-skill-slots">기본 기술 이외에 6개의 채집 기술을 활성화할 수 있습니다. 가득 차면 하나를 보관하고 바꿉니다.{hud.storedSkillCount > 0 ? ` 보관 중 ${hud.storedSkillCount}개.` : ""}</small></section></div>}{screen === "upgrade" && swapIncoming && <div className="ms-layer"><section className="ms-skill-swap" aria-label="활성 기술 교체"><small>{supervisorActive ? "SUPERVISOR PAUSED" : "SKILL SWAP"}</small><h2>{withKoreanObject(swapIncoming.name)} 넣을 자리를 고르세요</h2><p>활성 기술 {MUDFLAT_SELECTABLE_SKILL_LIMIT} / {MUDFLAT_SELECTABLE_SKILL_LIMIT} · 내려놓은 기술은 레벨을 유지한 채 기술 인벤토리에 보관됩니다.</p><div>{normalSkills.map((skill) => <button type="button" key={skill.id} onClick={() => chooseSwap(skill.id)} aria-label={`${skill.name} 보관하고 ${swapIncoming.name} 활성화`}><i>{skill.icon}</i><span><b>{skill.name}</b><small>Lv.{hud.levels[skill.id] ?? 0} · 보관하기</small></span><em>→ {swapIncoming.name}</em></button>)}</div><button type="button" className="ms-swap-cancel" onClick={cancelSwap}>다른 기술 고르기</button><small className="ms-skill-slots">보관한 기술은 정비 화면에서 언제든 다시 활성화할 수 있습니다.</small></section></div>}{pauseLayer}{seafoodGuideLayer}{saveError && !exitOpen && <p className="ms-live-save-warning" role="status">{saveError}</p>}{exitOpen && <MudflatExitDialog onMain={() => leaveGame("main")} onHome={() => leaveGame("home")} onCancel={cancelExit} error={saveError} dailyChallenge={dailyChallengeActive} />}</main>;
+  return <main className={`ms-shell ms-game${hud.mode === "kids" ? " ms-kids-game" : ""}${supervisorActive ? " ms-supervisor-game" : ""}`}><header className="ms-game-head"><button onClick={openExitDialog} aria-label="나가기 선택">←</button><div className="ms-hud-title"><small>STAGE {hud.stage} · {activeStageProfile.name}</small><b>{formatClock(hud.elapsed)}</b></div><div className="ms-hud-score">{hud.team ? <small className={`ms-hud-rival${hud.team.offline ? " is-behind" : ""}`} aria-label={`팀 ${hud.team.players}명 · 팀 점수 ${hud.team.score.toLocaleString()}점${hud.team.offline ? " · 연결 끊김" : ""}`}>{hud.team.offline ? <em>연결 끊김</em> : <>팀 {hud.team.players}명 · <em>{hud.team.score.toLocaleString()}</em></>}</small> : hud.rival ? <small className={`ms-hud-rival ${hud.rival.diff >= 0 ? "is-ahead" : "is-behind"}`} aria-label={`같은 시점 ${hud.rival.mine ? "내 최고 기록" : `1위 ${hud.rival.name}`} ${hud.rival.score.toLocaleString()}점 · 내 점수와의 차이 ${mudflatDailyPaceDiffLabel(hud.rival.diff)}`}>{hud.rival.mine ? "내 최고" : "1위"} {hud.rival.score.toLocaleString()} · <em>{mudflatDailyPaceDiffLabel(hud.rival.diff)}</em></small> : <small>SCORE</small>}<b>{hud.score.toLocaleString()}</b></div><button onClick={pause} aria-label="일시정지">Ⅱ</button></header><section className="ms-canvas-wrap"><canvas ref={canvasRef} onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerEnd} onPointerCancel={pointerEnd} onLostPointerCapture={pointerEnd} aria-label={supervisorActive ? "AI 감독모드로 자동 진행 중인 해루질럿 게임 화면" : "해루질럿 게임 화면. 아무 곳이나 누르고 드래그해 이동합니다."} /><div className="ms-hud-bars" data-xp-collecting={hud.xpCollecting || undefined}><div className="hp"><span>체력</span><i><b style={{ width: `${hpWidth}%` }} /></i><em>{Math.floor(hud.hp)} / {Math.floor(hud.maxHp)}</em></div><div className="xp"><span>LV.{hud.level}</span><i><b style={{ width: `${xpWidth}%` }} /></i><em>{hud.xp} / {hud.nextXp}</em></div>{activeObjectiveProgress && <div className="goal" data-complete={activeObjectiveProgress.complete || undefined} role="status" aria-label={`보조 목표 ${activeObjectiveProgress.label} · ${activeObjectiveProgress.text}`}><span>목표</span><i><b style={{ width: `${Math.round(activeObjectiveProgress.ratio * 100)}%` }} /></i><em>{activeObjectiveProgress.text}</em></div>}</div>{supervisorActive && <aside className="ms-supervisor-status" role="status" aria-live="polite"><small>AI SUPERVISOR · {supervisorClears}단계 완료</small><b>{supervisorIntent}</b><span>실제 피해 판정 · 레벨업 선택만 직접 진행</span><button type="button" onClick={copySupervisorLog}>{supervisorLogCopyStatus || "플레이 로그 복사"}</button></aside>}{hud.mode === "normal" && <div className="ms-base-tools" aria-label="기본 채집 도구">{fixedNormalSkills.map((skill) => <button type="button" key={skill.id} onClick={() => setSelectedSkillId(skill.id)}><i>{skill.icon}</i><span>{GENERAL_SKILL_LABELS[skill.id] ?? skill.name} <em>Lv.{hud.levels[skill.id] ?? 0}</em></span></button>)}</div>}<div className="ms-caught"><b>채집 {hud.caught}</b><span>(최대 {hud.catchCapacity})</span></div>{!supervisorActive && <div className="ms-touch-hint">아무 곳이나 누르고 드래그</div>}{hud.tutorialActive && <button type="button" className="ms-tutorial-skip" onClick={skipFirstMoveGuide}>튜토리얼 건너뛰기</button>}</section><section className={`ms-tools${hud.mode === "kids" ? " ms-kids-tools" : ""}`} aria-label="선택 기술">{hud.mode === "normal" ? <>{normalSkills.map((skill) => { const charge = hud.charges[skill.id]; return <button type="button" key={skill.id} className={charge ? (charge.ready ? "is-charging is-ready" : "is-charging") : undefined} style={charge ? { "--ms-charge": charge.fill } as CSSProperties : undefined} onClick={() => setSelectedSkillId(skill.id)} aria-label={`${skill.name} 상세 보기${charge ? (charge.ready ? " · 준비됨" : ` · 충전 ${Math.round(charge.fill * 100)}%`) : ""}`}><i>{skill.icon}</i><b>{GENERAL_SKILL_LABELS[skill.id] ?? skill.name}</b><em>Lv.{hud.levels[skill.id] ?? 0}</em></button>; })}{Array.from({ length: Math.max(0, 6 - normalSkills.length) }, (_, index) => <span className="ms-tool-empty" key={`empty-${index}`} aria-label="비어 있는 선택 기술 칸">+</span>)}</> : <><span><i>⌁</i><b>{MUDFLAT_UPGRADES.find((skill) => skill.id === "hoe")?.name}</b><em>Lv.{hud.levels.hoe ?? 0}</em></span><span><i>◇</i><b>{MUDFLAT_UPGRADES.find((skill) => skill.id === "net")?.name}</b><em>Lv.{hud.levels.net ?? 0}</em></span><span><i>✦</i><b>소금 결정의 정령</b><em>Lv.{hud.levels.salt ?? 0}</em></span><span><i>≫</i><b>장화</b><em>Lv.{hud.levels.boots ?? 0}</em></span><span><i>◉</i><b>쓸어담기</b><em>Lv.{hud.levels.basket ?? 0}</em></span></>}</section>{lumiLoadingLayer}{selectedSkill && selectedSkillDetail && <aside className="ms-skill-detail" role="dialog" aria-label={`${selectedSkill.name} 상세`}><button type="button" aria-label="기술 상세 닫기" onClick={() => setSelectedSkillId(null)}>×</button><i>{selectedSkill.icon}</i><div><small>{MUDFLAT_FIXED_GENERAL_SKILL_IDS.includes(selectedSkill.id) ? "기본 채집 도구" : "선택 기술"} · Lv.{hud.levels[selectedSkill.id] ?? 0}</small><b>{selectedSkill.name}</b><p>{selectedSkillDetail.current}</p><strong>{selectedSkillDetail.next}</strong></div></aside>}{screen === "upgrade" && !swapIncoming && <div className="ms-layer"><section><small>{supervisorActive ? "SUPERVISOR PAUSED" : `LEVEL ${hud.level}`}</small><h2>새 채집 기술을 고르세요</h2><p>{supervisorActive ? "기술을 선택하면 AI가 관전을 계속합니다." : `선택 기술 ${normalSkills.length} / 6 · 집게와 호미질은 기본 기술입니다.`}</p><div>{choices.map((item) => { const owned = hud.inventoryLevels[item.id] ?? 0; const stored = hud.mode === "normal" && owned > 0 && !(item.id in hud.levels); return <button key={item.id} className={stored ? "is-stored" : undefined} onClick={() => chooseUpgrade(item.id)}><i>{item.icon}</i><span><b>{item.name}</b>{stored && <strong className="ms-choice-stored">보관 중 · 레벨 이어서 활성화</strong>}<small>{item.description}</small></span><em>Lv.{owned} → Lv.{owned + 1}</em></button>; })}</div><button type="button" className="ms-reroll" disabled={!canReroll} onClick={rerollUpgradeChoices}>새로고침 · 최대 체력 20% ({rerollCost}) 사용</button><small className="ms-skill-slots">기본 기술 이외에 6개의 채집 기술을 활성화할 수 있습니다. 가득 차면 하나를 보관하고 바꿉니다.{hud.storedSkillCount > 0 ? ` 보관 중 ${hud.storedSkillCount}개.` : ""}</small></section></div>}{screen === "upgrade" && swapIncoming && <div className="ms-layer"><section className="ms-skill-swap" aria-label="활성 기술 교체"><small>{supervisorActive ? "SUPERVISOR PAUSED" : "SKILL SWAP"}</small><h2>{withKoreanObject(swapIncoming.name)} 넣을 자리를 고르세요</h2><p>활성 기술 {MUDFLAT_SELECTABLE_SKILL_LIMIT} / {MUDFLAT_SELECTABLE_SKILL_LIMIT} · 내려놓은 기술은 레벨을 유지한 채 기술 인벤토리에 보관됩니다.</p><div>{normalSkills.map((skill) => <button type="button" key={skill.id} onClick={() => chooseSwap(skill.id)} aria-label={`${skill.name} 보관하고 ${swapIncoming.name} 활성화`}><i>{skill.icon}</i><span><b>{skill.name}</b><small>Lv.{hud.levels[skill.id] ?? 0} · 보관하기</small></span><em>→ {swapIncoming.name}</em></button>)}</div><button type="button" className="ms-swap-cancel" onClick={cancelSwap}>다른 기술 고르기</button><small className="ms-skill-slots">보관한 기술은 정비 화면에서 언제든 다시 활성화할 수 있습니다.</small></section></div>}{pauseLayer}{seafoodGuideLayer}{saveError && !exitOpen && <p className="ms-live-save-warning" role="status">{saveError}</p>}{exitOpen && <MudflatExitDialog onMain={() => leaveGame("main")} onHome={() => leaveGame("home")} onCancel={cancelExit} error={saveError} dailyChallenge={dailyChallengeActive} />}</main>;
 }

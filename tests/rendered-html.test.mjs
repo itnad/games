@@ -2280,7 +2280,7 @@ test("uses an invisible relative-drag joystick for Mudflat Survivor", async () =
   assert.match(source, /function drawWaterChannelArrows\(/);
   assert.match(source, /stageProfile\.waterChannels && tideSurge > 0/);
   assert.match(source, /lastHillCycle: number; safeZoneTransition: number/);
-  assert.match(source, /if \(afterTide && hillCycle > runtime\.lastHillCycle\)/);
+  assert.match(source, /if \(afterTide && hillCycle > runtime\.lastHillCycle && \(!coop \|\| coop\.isAuthority\(\)\)\)/);
   assert.match(source, /runtime\.safeZone = nextHillPosition\(/);
   assert.match(source, /function drawHillDirectionGuide\(/);
   assert.match(source, /돌발 물살 접근 · \$\{Math\.max\(1, Math\.ceil\(warning\)\)\}초/);
@@ -4984,7 +4984,7 @@ test("offers one shared daily Mudflat ranking without overwriting ordinary exped
   assert.match(source, /dailyRivalRef\.current = rival; dailyPaceRef\.current = \[\];/);
   assert.match(source, /dailyChallengeRef\.current = null; dailyRivalRef\.current = null; dailyPaceRef\.current = \[\];/);
   assert.match(source, /pace: \[\.\.\.dailyPaceRef\.current\],/);
-  assert.match(source, /\{hud\.rival \? <small className=\{`ms-hud-rival \$\{hud\.rival\.diff >= 0 \? "is-ahead" : "is-behind"\}`\}/);
+  assert.match(source, / : hud\.rival \? <small className=\{`ms-hud-rival \$\{hud\.rival\.diff >= 0 \? "is-ahead" : "is-behind"\}`\}/);
   assert.match(source, /\{hud\.rival\.mine \? "내 최고" : "1위"\} \{hud\.rival\.score\.toLocaleString\(\)\} · <em>\{mudflatDailyPaceDiffLabel\(hud\.rival\.diff\)\}<\/em>/);
   assert.match(source, /onStart\(\{ \.\.\.payload\.challenge, participantId: identity\.participantId, displayName: normalizedName \}, payload\.rival \?\? null\);/);
   assert.match(source, /pace: result\.pace \?\? \[\],/);
@@ -5001,7 +5001,7 @@ test("offers one shared daily Mudflat ranking without overwriting ordinary exped
   assert.match(source, /<details className="ms-daily-card" aria-label="오늘의 갯벌 일일 이벤트">/);
   assert.ok(source.indexOf("새 일반 원정 시작") < source.indexOf("<MudflatDailyChallengePanel"));
   assert.match(source, /const runtime = makeRuntime\(dailyCampaign, challenge.seed\)/);
-  assert.match(source, /if \(dailyChallengeRef.current\) return true/);
+  assert.match(source, /if \(dailyChallengeRef\.current \|\| coopRef\.current\) return true/);
   assert.match(source, /finishDailyRun\(runtime, true\)/);
   assert.match(source, /횟수 제한 없이 도전하고, 가장 좋은 귀환 기록을 통합 순위에 남깁니다/);
   assert.match(source, /다시 도전 →/);
@@ -5260,4 +5260,90 @@ test("the health check hides details and the scheduled workflow fails loudly", a
   const guide = await readFile(new URL("../docs/deployment-and-recovery.md", import.meta.url), "utf8");
   assert.match(guide, /### 5\.7 DB 정지 방지와 상태 확인 정책/);
   for (const heading of ["**장치**", "**지킬 것**", "**정지됐거나 연결이 안 될 때 복구 순서**"]) assert.ok(guide.includes(heading), heading);
+});
+
+test("co-op prototype relays a room without simulating the game and stays apart from saves and rankings", async () => {
+  const game = await readFile(new URL("../app/mudflat-survivor-game.tsx", import.meta.url), "utf8");
+  const session = await readFile(new URL("../app/mudflat-coop-session.ts", import.meta.url), "utf8");
+  const panel = await readFile(new URL("../app/mudflat-coop-panel.tsx", import.meta.url), "utf8");
+  const workerSource = await readFile(new URL("../worker/index.ts", import.meta.url), "utf8");
+  const viteConfig = await readFile(new URL("../vite.config.ts", import.meta.url), "utf8");
+  const styles = await readFile(new URL("../app/mudflat-survivor.css", import.meta.url), "utf8");
+
+  // 배포 설정과 로컬 설정이 같은 방 중계 이름을 쓴다. 무료 요금제에서도 쓸 수 있게 SQLite 기반 클래스로 등록한다.
+  for (const file of ["../wrangler.direct.jsonc", "../wrangler.direct.example.jsonc"]) {
+    const config = JSON.parse(await readFile(new URL(file, import.meta.url), "utf8"));
+    assert.deepEqual(config.durable_objects, { bindings: [{ name: "MUDFLAT_COOP", class_name: "MudflatCoopRoom" }] }, file);
+    assert.deepEqual(config.migrations, [{ tag: "v1", new_sqlite_classes: ["MudflatCoopRoom"] }], file);
+  }
+  assert.match(viteConfig, /durable_objects: \{ bindings: \[\{ name: "MUDFLAT_COOP", class_name: "MudflatCoopRoom" \}\] \},/);
+  assert.match(workerSource, /export \{ MudflatCoopRoom \} from "\.\/mudflat-coop-room";/);
+  assert.match(workerSource, /if \(origin && URL\.parse\(origin\)\?\.host !== url\.host\) return new Response\("forbidden", \{ status: 403 \}\);/);
+
+  // 방 중계: 잘못된 방 코드나 연결이 없는 환경에서는 404, 웹소켓이 아닌 요청은 받지 않는다.
+  assert.equal((await render("/api/haeru-coop/ws?room=abc")).status, 404);
+  assert.equal((await render("/api/haeru-coop/ws?room=12345")).status, 404);
+  const workerUrl = new URL("../dist/server/index.js", import.meta.url);
+  workerUrl.searchParams.set("test", `coop-${process.pid}-${Date.now()}`);
+  const { default: worker, MudflatCoopRoom } = await import(workerUrl.href);
+  assert.equal(typeof MudflatCoopRoom, "function");
+  const forwarded = [];
+  const env = { ASSETS: { fetch: async () => new Response("Not found", { status: 404 }) }, MUDFLAT_COOP: { idFromName: (name) => `id:${name}`, get: (id) => ({ fetch: async () => { forwarded.push(id); return new Response("room", { status: 200 }); } }) } };
+  const context = { waitUntil() {}, passThroughOnException() {} };
+  const plain = await worker.fetch(new Request("http://localhost/api/haeru-coop/ws?room=12345"), env, context);
+  assert.equal(plain.status, 426);
+  const foreign = await worker.fetch(new Request("http://localhost/api/haeru-coop/ws?room=12345", { headers: { upgrade: "websocket", origin: "https://example.com" } }), env, context);
+  assert.equal(foreign.status, 403);
+  const accepted = await worker.fetch(new Request("http://localhost/api/haeru-coop/ws?room=12345", { headers: { upgrade: "websocket", origin: "http://localhost" } }), env, context);
+  assert.equal(accepted.status, 200);
+  assert.deepEqual(forwarded, ["id:12345"]);
+
+  // 방은 보낸 사람 번호만 붙여 나머지에게 그대로 전달하고, 너무 긴 메시지는 버린다. 나가면 나머지에게 알린다.
+  const makeSocket = (seat) => ({ seat, sent: [], send(message) { this.sent.push(message); }, close() {}, serializeAttachment(value) { this.seat = value; }, deserializeAttachment() { return this.seat; } });
+  const sockets = [makeSocket({ id: 1, name: "가" }), makeSocket({ id: 2, name: "나" }), makeSocket({ id: 3, name: "다" })];
+  const room = new MudflatCoopRoom({ acceptWebSocket() {}, getWebSockets: () => sockets });
+  room.webSocketMessage(sockets[1], JSON.stringify({ t: "s", e: 1 }));
+  assert.deepEqual(sockets[0].sent, ['2|{"t":"s","e":1}']);
+  assert.deepEqual(sockets[2].sent, ['2|{"t":"s","e":1}']);
+  assert.deepEqual(sockets[1].sent, []);
+  room.webSocketMessage(sockets[1], "x".repeat(64_001));
+  room.webSocketMessage(sockets[1], new ArrayBuffer(8));
+  assert.equal(sockets[0].sent.length, 1);
+  room.webSocketClose(sockets[2], 1000);
+  assert.equal(sockets[0].sent.at(-1), '0|{"t":"leave","id":3}');
+  assert.equal(sockets[2].sent.length, 1);
+
+  // 게임: 남이 맡은 생물은 주인이 움직이고, 내가 준 피해는 주인에게 보낸다. 동료가 잡은 내 생물은 내 조과에 넣지 않는다.
+  assert.match(game, /if \(creature\.coopOwner !== undefined\) coopRef\.current\?\.hit\(creature, safeDamage\);/);
+  assert.match(game, /if \(item\.coopTaken\) \{ runtime\.bursts\.push\([^\n]*\); continue; \}\s*if \(item\.coopOwner !== undefined\) coopRef\.current\?\.taken\(item\);/);
+  assert.match(game, /if \(!target\.uncollectible\) \{ target\.coopTaken = true; continue; \}/);
+  assert.match(game, /const chaseTarget: Point = coop \? coop\.nearestPlayer\(creature, runtime\.player\) : runtime\.player;/);
+  assert.match(game, /&& selfDistance < creature\.size \+ 17\) \{/);
+  // 한 사람이 멈춰도 세상은 멈추지 않는다. 멈춘 사람은 움직이지 않고 피해를 받지 않으며, 그동안 레벨업이 겹치지 않는다.
+  assert.match(game, /const coopHold = Boolean\(coop\) && runtime\.paused;\s*if \(runtime\.ended \|\| \(runtime\.paused && !coop\)\) return;/);
+  assert.match(game, /if \(coopRef\.current && runtime\.paused\) return false;/);
+  assert.match(game, /if \(coopHold\) \{ inputX = 0; inputY = 0; \}/);
+  assert.match(game, /if \(runtime\.xp >= runtime\.nextXp && !coopHold\) \{/);
+  // 팀에 하나: 돌발 물살 대피처는 정하는 사람만 팀 한가운데 기준으로 놓고, 대장 생물도 그 사람만 부른다. 베이스캠프는 출발점에 고정한다.
+  assert.match(game, /if \(afterTide && hillCycle > runtime\.lastHillCycle && \(!coop \|\| coop\.isAuthority\(\)\)\) \{/);
+  assert.match(game, /nextHillPosition\(coop \? coop\.hillOrigin\(runtime\.player\) : runtime\.player, runtime\.stage, hillCycle\)/);
+  assert.match(game, /runtime\.elapsed >= runtime\.bossSpawnAt && \(!coop \|\| coop\.isAuthority\(\)\)\) \{/);
+  assert.match(game, /runtime\.baseCamp = \{ \.\.\.BASE_CAMP \}; runtime\.baseCampGuideShown = true;/);
+  assert.match(game, /if \(runtime\.spawnClock <= 0 && creatureLoad < MUDFLAT_CREATURE_LIMIT\) \{/);
+  // 저장·순위와 분리: 이어하기 저장을 하지 않고, 끝나면 협동 결과 화면으로만 간다. 순위 API를 부르지 않는다.
+  assert.match(game, /if \(dailyChallengeRef\.current \|\| coopRef\.current\) return true;/);
+  assert.match(game, /if \(finishCoopRun\(runtime, false\)\) return;/);
+  assert.match(game, /if \(finishCoopRun\(runtime, true\)\) return;/);
+  assert.match(game, /coopRef\.current\?\.close\(\); coopRef\.current = null; setCoopSession\(null\); setCoopResult\(null\);/);
+  assert.match(game, /<MudflatCoopPanel onStart=\{beginCoopRun\} \/>/);
+  for (const source of [session, panel]) assert.doesNotMatch(source, /haeru-daily|haeru-expedition|localStorage\.setItem\((?!MUDFLAT_DAILY_NAME_KEY)/);
+  assert.doesNotMatch(session, /Math\.random\(\)(?! \* 0x7ffffffe)/);
+  // 연결: 멀리 있는 생물은 보내지 않고, 처음 알리는 생물만 전체 정보를 싣는다. 원정 중 끊기면 다시 연결한다.
+  assert.match(session, /<= MUDFLAT_COOP_RELEVANCE_RADIUS\) \{ near = true; break; \}/);
+  assert.match(session, /if \(batch >= MUDFLAT_COOP_FULL_BATCH\) \{ if \(!known\) continue; \}/);
+  assert.match(session, /if \(this\.game && this\.retries < MAX_RECONNECTS\) \{/);
+  assert.match(session, /key\.startsWith\("coop"\) \|\| key\.startsWith\("knockback"\)/);
+  assert.match(panel, /disabled=\{roster\.length < 2\}/);
+  assert.match(panel, /new URLSearchParams\(window\.location\.search\)\.get\("coop"\)/);
+  assert.match(styles, /\.ms-coop-members li\{/);
 });

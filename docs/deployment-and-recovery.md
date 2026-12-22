@@ -194,7 +194,18 @@ Cloudflare 대시보드에서 GitHub 저장소를 연결하면 `main`에 푸시�
 - 로그의 `preview_urls` 경고는 판마다 미리보기 주소가 생긴다는 안내입니다. 끄려면 설정 파일에 `"preview_urls": false`를 넣습니다.
 - 빌드 기록과 다시 배포: Workers & Pages → `games` → Deployments. 설정 변경: Settings → Build.
 
-### 2.9 해루질럿 공식 링크 공유 썸네일 확인
+### 2.9 같이 하기 방 중계(Durable Object)
+
+해루질럿 같이 하기(시험판)는 방 코드로 사람들을 이어 주는 중계가 필요합니다. Cloudflare Durable Object 하나(`MudflatCoopRoom`)가 방 하나를 맡습니다.
+
+- 설정 위치: `wrangler.direct.jsonc`의 `durable_objects`(바인딩 이름 `MUDFLAT_COOP`)와 `migrations`(태그 `v1`, `new_sqlite_classes`). 로컬 개발용 값은 `vite.config.ts`의 `localBindingConfig`에 같은 이름으로 있습니다.
+- 대시보드에서 따로 만들 것은 없습니다. `main`에 푸시하면 배포 명령(`wrangler deploy`)이 클래스를 등록합니다.
+- 무료 요금제에서는 SQLite 기반 클래스만 쓸 수 있어 `new_sqlite_classes`로 등록했습니다. 이미 적용된 `migrations` 항목은 고치지 말고, 클래스를 바꾸거나 지울 때는 새 태그를 추가합니다.
+- 방 중계는 아무것도 저장하지 않습니다. 사람들이 모두 나가면 방은 사라지므로 백업·복구 대상이 아닙니다.
+- 배포가 이 설정 때문에 실패하면 화면의 버전(`/api/version`)이 새 커밋으로 바뀌지 않습니다. Workers & Pages → `games` → Deployments의 빌드 로그에서 원인을 확인합니다.
+- 연결 확인: 브라우저 두 개에서 `/haeru`의 `같이 하기`로 방을 만들고 들어가 서로 목록에 보이는지 봅니다.
+
+### 2.10 해루질럿 공식 링크 공유 썸네일 확인
 
 해루질럿 공식 링크 `https://games.paperoid.workers.dev/haeru`는 전용 경로(`app/haeru/page.tsx`)가 링크 공유용 메타태그를 서버 HTML에 넣습니다. 썸네일은 `public/og-haeru.png`(1200×630)이고, 메타태그의 이미지·주소는 이 호스트의 절대 URL로 고정돼 있습니다. 메인과 다른 게임의 기본 썸네일(`/og.png`)은 `app/layout.tsx`의 `metadataBase`가 같은 호스트로 풀어 줍니다. 운영 주소가 바뀌면 `app/layout.tsx`의 `metadataBase`, `app/haeru/page.tsx`의 `HAERU_SHARE_URL`·`HAERU_SHARE_IMAGE`, 회귀 테스트, README를 함께 고칩니다.
 

@@ -20,6 +20,20 @@
       "migrations_dir": "drizzle"
     }
   ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "MUDFLAT_COOP",
+        "class_name": "MudflatCoopRoom"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["MudflatCoopRoom"]
+    }
+  ],
   "rules": [
     {
       "type": "ESModule",
