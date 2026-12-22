@@ -6,6 +6,8 @@ import {
   mudflatDailyRecordIsBetter,
   mudflatPreviousKstDate,
   normalizeMudflatDailyName,
+  normalizeMudflatDailyPace,
+  parseMudflatDailyPace,
   validMudflatDailyParticipantId,
 } from "../../mudflat-daily-challenge.js";
 
@@ -84,10 +86,29 @@ async function readParticipant(challengeDate: string, participantId: string | nu
     .limit(1))[0] ?? null;
 }
 
-// 응답에는 참가자 ID를 싣지 않는다.
-function publicEntry<T extends { participantId: string }>(entry: T): Omit<T, "participantId"> {
-  const { participantId: _hidden, ...rest } = entry;
+// 응답에는 참가자 ID를 싣지 않는다. 페이스 원문(JSON 문자열)도 빼고, 비교 상대의 것만 rival로 따로 보낸다.
+function publicEntry<T extends { participantId: string; pace?: string | null }>(entry: T): Omit<T, "participantId" | "pace"> {
+  const { participantId: _hidden, pace: _pace, ...rest } = entry;
   return rest;
+}
+
+// 점수 페이스 비교 상대: 오늘 1위 귀환 기록. 그 기록에 페이스가 없으면(이 기능 이전 기록) 비교하지 않는다.
+// mine은 그 1위가 요청한 참가자 본인의 기록인지(화면에서 "내 최고"로 표시)만 알려 주고, 참가자 ID는 싣지 않는다.
+async function readPaceRival(challengeDate: string, participantId: string | null) {
+  const [top] = await getDb()
+    .select({
+      participantId: mudflatDailyResults.participantId,
+      displayName: mudflatDailyResults.displayName,
+      score: mudflatDailyResults.score,
+      pace: mudflatDailyResults.pace,
+    })
+    .from(mudflatDailyResults)
+    .where(and(eq(mudflatDailyResults.challengeDate, challengeDate), eq(mudflatDailyResults.completed, true)))
+    .orderBy(desc(mudflatDailyResults.score), desc(mudflatDailyResults.caught), asc(mudflatDailyResults.elapsed), asc(mudflatDailyResults.id))
+    .limit(1);
+  const samples = top ? parseMudflatDailyPace(top.pace) : null;
+  if (!top || !samples) return null;
+  return { displayName: top.displayName, score: top.score, samples, mine: validMudflatDailyParticipantId(participantId) && top.participantId === participantId };
 }
 
 export async function GET(request: Request) {
@@ -105,6 +126,7 @@ export async function GET(request: Request) {
       finishers: await readFinisherCount(challenge.date),
       leaderboard: leaderboard.map((entry, index) => ({ ...publicEntry(entry), rank: index + 1 })),
       participant: participant ? { ...publicEntry(participant), rank: await readParticipantRank(challenge.date, participant) } : null,
+      rival: await readPaceRival(challenge.date, participantId),
       previous: {
         challenge: previousChallenge,
         finishers: await readFinisherCount(previousChallenge.date),
@@ -131,6 +153,8 @@ export async function POST(request: Request) {
     const remainingHp = integerInRange(payload.remainingHp, 0, MAX_RECORD_VALUE);
     const completed = payload.completed === true;
     const bossCaught = payload.bossCaught === true;
+    // 페이스는 비교용 부가 정보라 형식이 틀려도 기록 등록을 거절하지 않고 비워 둔다.
+    const pace = normalizeMudflatDailyPace(payload.pace);
 
     if (!validMudflatDailyParticipantId(participantId) || !displayName || Array.from(displayName).length > 12) {
       return Response.json({ error: "참가자 이름이나 기기 식별값이 올바르지 않습니다." }, { status: 400 });
@@ -152,6 +176,7 @@ export async function POST(request: Request) {
       remainingHp,
       bossCaught,
       completed,
+      pace: pace ? JSON.stringify(pace) : null,
     };
     const db = getDb();
     const existing = (await db

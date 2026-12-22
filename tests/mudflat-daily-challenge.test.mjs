@@ -2,7 +2,14 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   mudflatDailyChallengeForDate,
+  MUDFLAT_DAILY_PACE_INTERVAL,
+  MUDFLAT_DAILY_PACE_MAX_SAMPLES,
   mudflatDailyDefaultName,
+  mudflatDailyPaceDiffLabel,
+  mudflatDailyPaceSamplesDue,
+  mudflatDailyPaceScoreAt,
+  normalizeMudflatDailyPace,
+  parseMudflatDailyPace,
   mudflatDailyRecordIsBetter,
   mudflatDailyShareCard,
   mudflatDailyShareSceneCaption,
@@ -84,4 +91,44 @@ test("the daily share card shows a rank only for a saved, improved, completed re
   assert.equal(failed.badge, null);
   assert.equal(failed.stats[1].value, "3:18");
   assert.equal(mudflatDailyShareCard(base).dateLine, "2026.12.03 · 4단계");
+});
+
+test("the score pace compares both players at the same moment, not at the same place", () => {
+  assert.equal(MUDFLAT_DAILY_PACE_INTERVAL, 10);
+  // 표본은 10초 경계마다 하나씩이다.
+  assert.equal(mudflatDailyPaceSamplesDue(0), 0);
+  assert.equal(mudflatDailyPaceSamplesDue(9.99), 0);
+  assert.equal(mudflatDailyPaceSamplesDue(10), 1);
+  assert.equal(mudflatDailyPaceSamplesDue(262), 26);
+  assert.equal(mudflatDailyPaceSamplesDue(999_999), MUDFLAT_DAILY_PACE_MAX_SAMPLES);
+  assert.equal(mudflatDailyPaceSamplesDue(Number.NaN), 0);
+
+  const samples = [60, 150, 260];
+  // 첫 표본 전은 0점에서 시작해 직선으로 잇는다.
+  assert.equal(mudflatDailyPaceScoreAt(samples, 0, 900), 0);
+  assert.equal(mudflatDailyPaceScoreAt(samples, 5, 900), 30);
+  assert.equal(mudflatDailyPaceScoreAt(samples, 10, 900), 60);
+  assert.equal(mudflatDailyPaceScoreAt(samples, 15, 900), 105);
+  assert.equal(mudflatDailyPaceScoreAt(samples, 29.9, 900), 259);
+  // 상대의 원정이 끝난 뒤로는 최종 점수(귀환 가산점 포함)로 고정한다.
+  assert.equal(mudflatDailyPaceScoreAt(samples, 30, 900), 900);
+  assert.equal(mudflatDailyPaceScoreAt(samples, 500, 900), 900);
+  assert.equal(mudflatDailyPaceScoreAt([], 20, 900), 900);
+  assert.equal(mudflatDailyPaceScoreAt(samples, -5, 900), 0);
+
+  assert.equal(mudflatDailyPaceDiffLabel(0), "±0");
+  assert.equal(mudflatDailyPaceDiffLabel(1234), "+1,234");
+  assert.equal(mudflatDailyPaceDiffLabel(-260), "−260");
+});
+
+test("a malformed pace is dropped instead of being stored or trusted", () => {
+  assert.deepEqual(normalizeMudflatDailyPace([0, 40, 98]), [0, 40, 98]);
+  for (const bad of [null, undefined, "[]", {}, [], [1, -5], [1, 2.5], [1, "3"], [1, Number.NaN], [1e12]]) {
+    assert.equal(normalizeMudflatDailyPace(bad), null, JSON.stringify(bad));
+  }
+  assert.equal(normalizeMudflatDailyPace(Array(MUDFLAT_DAILY_PACE_MAX_SAMPLES).fill(1)).length, MUDFLAT_DAILY_PACE_MAX_SAMPLES);
+  assert.equal(normalizeMudflatDailyPace(Array(MUDFLAT_DAILY_PACE_MAX_SAMPLES + 1).fill(1)), null);
+
+  assert.deepEqual(parseMudflatDailyPace("[60,150]"), [60, 150]);
+  for (const bad of [null, "", "{", "null", "[]", "[1,-2]", "{\"a\":1}"]) assert.equal(parseMudflatDailyPace(bad), null, String(bad));
 });

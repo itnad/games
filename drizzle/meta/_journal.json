@@ -50,6 +50,13 @@
       "when": 1796280545129,
       "tag": "0006_mudflat_expedition_supervised",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1797911255187,
+      "tag": "0007_mudflat_daily_pace",
+      "breakpoints": true
     }
   ]
 }

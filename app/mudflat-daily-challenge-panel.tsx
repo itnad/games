@@ -29,7 +29,9 @@ type DailyBoard = {
   leaderboard: DailyLeaderboardEntry[];
   participant: DailyParticipantResult | null;
 };
-type DailyApiPayload = DailyBoard & { previous?: DailyBoard; error?: string };
+// 점수 페이스 비교 상대(오늘 1위 귀환 기록). samples[i]는 (i + 1) × 10초 시점의 점수, mine이면 내 기록이다.
+export type MudflatDailyRival = { displayName: string; score: number; samples: number[]; mine: boolean };
+type DailyApiPayload = DailyBoard & { previous?: DailyBoard; rival?: MudflatDailyRival | null; error?: string };
 
 export type MudflatDailyStart = DailyChallenge & { participantId: string; displayName: string };
 export type MudflatDailyResult = MudflatDailyStart & {
@@ -39,6 +41,8 @@ export type MudflatDailyResult = MudflatDailyStart & {
   elapsed: number;
   remainingHp: number;
   bossCaught: boolean;
+  // 이 판의 점수 페이스(10초마다의 점수). 기록이 최고 기록으로 저장되면 다음 도전자의 비교 기준이 된다.
+  pace?: number[];
   submission: "submitting" | "saved" | "failed";
   rank: number | null;
   finishers?: number;
@@ -98,6 +102,7 @@ export async function submitMudflatDailyResult(result: MudflatDailyResult) {
       remainingHp: Math.max(0, Math.floor(result.remainingHp)),
       bossCaught: result.bossCaught,
       completed: result.completed,
+      pace: result.pace ?? [],
     }),
   });
   const payload = await response.json() as { participant?: DailyParticipantResult; improved?: boolean; finishers?: number; error?: string };
@@ -105,7 +110,7 @@ export async function submitMudflatDailyResult(result: MudflatDailyResult) {
   return { participant: payload.participant, improved: payload.improved === true, finishers: Number(payload.finishers) || 0 };
 }
 
-export function MudflatDailyChallengePanel({ onStart, hasActiveRun }: { onStart: (challenge: MudflatDailyStart) => void; hasActiveRun: boolean }) {
+export function MudflatDailyChallengePanel({ onStart, hasActiveRun }: { onStart: (challenge: MudflatDailyStart, rival: MudflatDailyRival | null) => void; hasActiveRun: boolean }) {
   const [identity, setIdentity] = useState<{ participantId: string; displayName: string } | null>(null);
   const [displayName, setDisplayName] = useState("");
   const [payload, setPayload] = useState<DailyApiPayload | null>(null);
@@ -135,7 +140,7 @@ export function MudflatDailyChallengePanel({ onStart, hasActiveRun }: { onStart:
     if (!payload || !identity || !normalizedName) return;
     try { window.localStorage.setItem(MUDFLAT_DAILY_NAME_KEY, normalizedName); }
     catch { setStatus("참가자 이름을 저장하지 못했습니다."); return; }
-    onStart({ ...payload.challenge, participantId: identity.participantId, displayName: normalizedName });
+    onStart({ ...payload.challenge, participantId: identity.participantId, displayName: normalizedName }, payload.rival ?? null);
   };
 
   return <details className="ms-daily-card" aria-label="오늘의 갯벌 일일 이벤트">
