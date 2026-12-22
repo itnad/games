@@ -781,7 +781,13 @@ function aiThink(state, side) {
     if (record.gas < gas) reserve.gas = Math.max(reserve.gas, gas);
   };
   // 감독의 확장 서둘러: 앞마당을 먼저 짓고, 광물이 모자라면 다른 지출(건물·생산)보다 앞서 모은다(일꾼은 계속 뽑는다).
-  const expandOrder = supervised && record.directives?.expandAt !== undefined && !stwNexus(state, side, "natural");
+  // 저그는 테란을 상대로 처음부터 앞마당을 서두른다(빌드 순서와 상관없이, 5분 전까지): 앞마당 광물이 모일 때까지 다른 건물·연구를 미룬다.
+  // 바이오닉이 저그를 이기던 큰 원인은 늦은 확장이었다. 히드라 운영은 빌드 순서의 확장(5분)이 경계 규칙(6분 전 확장 금지)에 막혀
+  // 앞마당이 6분 50초에 서고 드론이 8분까지 22기(해처리 하나의 상한)에 묶였다. 2분 6초에 앞마당을 지으면 5분에 드론 35기다.
+  // 저그 여덟 운영 × 테란 넷 × 4판(어려움): 10승 → 60승(히드라 1 → 9, 럴커 0 → 13, 뮤탈 4 → 11, 울트라 2 → 9, 하이브 0 → 5,
+  // 빠른 저글링 1 → 5, 혼합 폭탄 드랍 0 → 6, 저글링 물량 2 → 2).
+  const fastNatural = race.id === "zerg" && state.sides[stwOpponent(side)].race === "terran" && state.time < 300;
+  const expandOrder = ((supervised && record.directives?.expandAt !== undefined) || fastNatural) && !stwNexus(state, side, "natural");
   // 주력 구성: 가장 모자란 구성 유닛을 광물이 모자라 못 사면 그 값을 먼저 모은다(빌드 순서의 건물·연구도 기다린다).
   // 캐리어 주력이 플릿 비컨을 갖추고도 광물이 파일런·캐논으로 나가 3분 넘게 한 기도 못 나왔다.
   if (supervised && memory.mixSave) save(memory.mixSave.minerals, memory.mixSave.gas, true);
