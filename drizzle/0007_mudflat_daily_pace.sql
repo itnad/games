@@ -1,0 +1,1 @@
+ALTER TABLE `mudflat_daily_results` ADD `pace` text;

@@ -22,6 +22,8 @@ export const mudflatDailyResults = sqliteTable("mudflat_daily_results", {
   remainingHp: integer("remaining_hp").notNull(),
   bossCaught: integer("boss_caught", { mode: "boolean" }).notNull().default(false),
   completed: integer("completed", { mode: "boolean" }).notNull().default(false),
+  // 점수 페이스: 10초마다의 점수를 담은 JSON 배열 문자열([10초 시점, 20초 시점, …]). 이 기능 이전의 기록은 null.
+  pace: text("pace"),
   createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
 }, (table) => [
   uniqueIndex("mudflat_daily_results_date_participant_unique").on(table.challengeDate, table.participantId),

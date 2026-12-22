@@ -54,6 +54,63 @@ export function mudflatDailyRecordIsBetter(current, candidate) {
   return candidate.elapsed < current.elapsed;
 }
 
+// 점수 페이스: 원정 중 10초마다의 점수를 기록해 두고, 다음 도전자가 같은 시점의 점수와 비교한다.
+// 맵과 생물 배치는 사람마다 다르지만 시간은 모두에게 같으므로, 같은 시점의 점수가 공정한 비교 기준이다.
+export const MUDFLAT_DAILY_PACE_INTERVAL = 10;
+export const MUDFLAT_DAILY_PACE_MAX_SAMPLES = 360;
+const MUDFLAT_DAILY_PACE_MAX_SCORE = 999_999_999;
+
+/**
+ * 페이스 표본 배열을 검증한다. samples[i]는 (i + 1) × 10초 시점의 점수다.
+ * 배열이 아니거나, 비었거나, 너무 길거나, 0 이상 정수가 아닌 값이 있으면 null.
+ * @param {unknown} value
+ * @returns {number[] | null}
+ */
+export function normalizeMudflatDailyPace(value) {
+  if (!Array.isArray(value) || value.length === 0 || value.length > MUDFLAT_DAILY_PACE_MAX_SAMPLES) return null;
+  const samples = [];
+  for (const item of value) {
+    if (typeof item !== "number" || !Number.isInteger(item) || item < 0 || item > MUDFLAT_DAILY_PACE_MAX_SCORE) return null;
+    samples.push(item);
+  }
+  return samples;
+}
+
+/** DB에 저장한 JSON 문자열을 표본 배열로 되돌린다. 없거나 깨졌으면 null. */
+export function parseMudflatDailyPace(text) {
+  if (typeof text !== "string" || !text) return null;
+  try { return normalizeMudflatDailyPace(JSON.parse(text)); } catch { return null; }
+}
+
+/** 지금까지 흐른 시간에 맞게 찍혀 있어야 할 표본 수. */
+export function mudflatDailyPaceSamplesDue(elapsed) {
+  return Math.max(0, Math.min(MUDFLAT_DAILY_PACE_MAX_SAMPLES, Math.floor((Number(elapsed) || 0) / MUDFLAT_DAILY_PACE_INTERVAL)));
+}
+
+/**
+ * 상대의 elapsed초 시점 점수. 표본 사이는 직선으로 잇고(첫 표본 전은 0점에서 시작),
+ * 상대의 원정이 끝난 뒤(마지막 표본 이후)로는 상대의 최종 점수로 고정한다.
+ * @param {number[]} samples
+ * @param {number} elapsed
+ * @param {number} finalScore
+ */
+export function mudflatDailyPaceScoreAt(samples, elapsed, finalScore) {
+  const final = Math.max(0, Math.floor(Number(finalScore) || 0));
+  if (!Array.isArray(samples) || samples.length === 0) return final;
+  const position = Math.max(0, Number(elapsed) || 0) / MUDFLAT_DAILY_PACE_INTERVAL;
+  if (position >= samples.length) return final;
+  const index = Math.floor(position);
+  const before = index === 0 ? 0 : samples[index - 1];
+  return Math.round(before + (samples[index] - before) * (position - index));
+}
+
+/** 내 점수 - 상대 점수를 "+120" / "−260" / "±0"으로. */
+export function mudflatDailyPaceDiffLabel(diff) {
+  const value = Math.round(Number(diff) || 0);
+  if (value === 0) return "±0";
+  return `${value > 0 ? "+" : "−"}${Math.abs(value).toLocaleString("ko-KR")}`;
+}
+
 function formatDailyElapsed(seconds) {
   const safe = Math.max(0, Math.floor(Number(seconds) || 0));
   return `${Math.floor(safe / 60)}:${String(safe % 60).padStart(2, "0")}`;

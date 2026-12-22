@@ -4974,6 +4974,27 @@ test("offers one shared daily Mudflat ranking without overwriting ordinary exped
   const styles = await readFile(new URL("../app/mudflat-survivor.css", import.meta.url), "utf8");
 
   assert.match(source, /<MudflatDailyChallengePanel onStart=\{beginDailyChallenge\} hasActiveRun=\{Boolean\(savedRun\)\}/);
+
+  // 점수 페이스 비교: 장소가 아니라 같은 시점의 점수를 견준다. 표본은 10초마다, 오늘의 갯벌에서만 찍는다.
+  assert.match(schema, /pace: text\("pace"\),/);
+  const paceMigration = await readFile(new URL("../drizzle/0007_mudflat_daily_pace.sql", import.meta.url), "utf8");
+  assert.match(paceMigration, /^ALTER TABLE `mudflat_daily_results` ADD `pace` text;\s*$/);
+  assert.match(source, /if \(dailyChallengeRef\.current\) \{\s*const pace = dailyPaceRef\.current;\s*const due = mudflatDailyPaceSamplesDue\(runtime\.elapsed\);\s*while \(pace\.length < due\) pace\.push\(score\);/);
+  assert.match(source, /const rivalScore = mudflatDailyPaceScoreAt\(target\.samples, runtime\.elapsed, target\.score\);/);
+  assert.match(source, /dailyRivalRef\.current = rival; dailyPaceRef\.current = \[\];/);
+  assert.match(source, /dailyChallengeRef\.current = null; dailyRivalRef\.current = null; dailyPaceRef\.current = \[\];/);
+  assert.match(source, /pace: \[\.\.\.dailyPaceRef\.current\],/);
+  assert.match(source, /\{hud\.rival \? <small className=\{`ms-hud-rival \$\{hud\.rival\.diff >= 0 \? "is-ahead" : "is-behind"\}`\}/);
+  assert.match(source, /\{hud\.rival\.mine \? "내 최고" : "1위"\} \{hud\.rival\.score\.toLocaleString\(\)\} · <em>\{mudflatDailyPaceDiffLabel\(hud\.rival\.diff\)\}<\/em>/);
+  assert.match(source, /onStart\(\{ \.\.\.payload\.challenge, participantId: identity\.participantId, displayName: normalizedName \}, payload\.rival \?\? null\);/);
+  assert.match(source, /pace: result\.pace \?\? \[\],/);
+  assert.match(styles, /\.ms-hud-score small\.ms-hud-rival\{[^}]*white-space:nowrap;text-overflow:ellipsis\}/);
+  // 서버: 페이스 형식이 틀려도 기록은 받고 페이스만 비운다. 비교 상대 응답에는 참가자 ID를 싣지 않는다.
+  assert.match(route, /const pace = normalizeMudflatDailyPace\(payload\.pace\);/);
+  assert.match(route, /pace: pace \? JSON\.stringify\(pace\) : null,/);
+  assert.match(route, /const \{ participantId: _hidden, pace: _pace, \.\.\.rest \} = entry;/);
+  assert.match(route, /return \{ displayName: top\.displayName, score: top\.score, samples, mine: validMudflatDailyParticipantId\(participantId\) && top\.participantId === participantId \};/);
+  assert.match(route, /rival: await readPaceRival\(challenge\.date, participantId\),/);
   assert.match(source, /className="ms-main-expedition-heading"/);
   assert.match(source, /모드·채집꾼을 골라 출정하세요\./);
   assert.match(source, /<strong className="ms-main-mode-badge">메인 원정<\/strong><i>◆<\/i>/);
@@ -4999,7 +5020,7 @@ test("offers one shared daily Mudflat ranking without overwriting ordinary exped
   // 어제의 갯벌: 전날 KST 조건, 귀환 인원, 상위 3명, 내 최종 순위. 참가자 ID는 응답에 싣지 않는다.
   assert.match(route, /const previousChallenge = mudflatDailyChallengeForDate\(mudflatPreviousKstDate\(challenge\.date\)\);/);
   assert.match(route, /leaderboard: \(await readRanking\(previousChallenge\.date, 3\)\)/);
-  assert.match(route, /const \{ participantId: _hidden, \.\.\.rest \} = entry;\s*return rest;/);
+  assert.match(route, /const \{ participantId: _hidden, pace: _pace, \.\.\.rest \} = entry;\s*return rest;/);
   const dailyPanel = await readFile(new URL("../app/mudflat-daily-challenge-panel.tsx", import.meta.url), "utf8");
   assert.match(dailyPanel, /<details className="ms-daily-ranking ms-daily-yesterday">/);
   assert.match(dailyPanel, /mudflatDailyRankLabel\(payload\.participant\.rank, payload\.finishers\)/);
@@ -5036,7 +5057,7 @@ test("offers one shared daily Mudflat ranking without overwriting ordinary exped
   assert.match(gameSource, /if \(dailyChallengeRef\.current && runtime\.deathClock === undefined && !runtime\.paused\) \{\s*peakSceneClock \+= dt;/);
   assert.match(gameSource, /if \(peakSceneClock >= 1 && visibleCreatureCount > peak\.count\) \{/);
   assert.match(gameSource, /<MudflatDailyResultPanel result=\{dailyResult\} scene=\{dailyScene\} onBack=\{reset\}/);
-  assert.doesNotMatch(gameSource, /TMP-E2E|__tmpKill|__tmpClear/);
+  assert.doesNotMatch(gameSource, /TMP-E2E|__tmpKill|__tmpClear|__tmpGod/);
   assert.match(dailyPanel, /if \(shareFile && navigator\.canShare\?\.\(\{ files: \[shareFile\] \}\)\) await navigator\.share\(/);
   assert.match(dailyPanel, /<button type="button" onClick=\{saveImage\} disabled=\{!shareFile\}>/);
   assert.match(styles, /\.ms-daily-card/);

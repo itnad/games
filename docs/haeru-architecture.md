@@ -23,14 +23,14 @@
 | `mudflat-dev-tools.tsx` | 로컬 저장 내보내기·복원, 고정 시드 프리셋, 감독모드 무작위·재현 시드 진입, 맞춤 원정 빌더 화면 |
 | `mudflat-dev-build.js` | 맞춤 원정 빌드 명세의 기본값·검증·캠페인 변환·시드 결정(순수 함수) |
 | `haeru/page.tsx`, `haeru/haeru-title-sync.tsx` | 공식 링크 `/haeru` 전용 경로. 화면은 `/[gameId]`와 같은 `Home`이되 `requestedGameId="haeru"`를 넘겨 서버가 보내는 첫 화면부터 해루질럿 제목 화면을 그립니다(넘기지 않으면 스크립트를 다 받을 때까지 paperoid 메인 목록이 먼저 보임). 또 이 경로에서만 링크 공유용 메타데이터(제목·설명·Open Graph·Twitter Card, 썸네일 `public/og-haeru.png` 1200×630)를 서버 HTML `<head>`에 넣습니다. 이미지·주소는 `https://games.paperoid.workers.dev`의 절대 URL입니다(`layout.tsx`의 `metadataBase`와 같은 호스트). 메인과 다른 게임의 메타데이터는 `layout.tsx` 기본값 그대로이고, `/haeru`에서 앱 안 이동으로 벗어나면 `HaeruTitleSync`가 탭 제목을 기본값으로 되돌립니다 |
-| `mudflat-daily-challenge.js` | 한국 표준시 기준 일일 단계·시드, 익명 이름 규칙, 공유 이미지 문구 |
+| `mudflat-daily-challenge.js` | 한국 표준시 기준 일일 단계·시드, 익명 이름 규칙, 공유 이미지 문구, 점수 페이스(10초 간격 표본 검증 `normalizeMudflatDailyPace`, 같은 시점 점수 `mudflatDailyPaceScoreAt`) |
 | `mudflat-daily-challenge-panel.tsx` | 오늘의 갯벌 진입, 통합 순위, 결과 화면(공유·이미지 저장) |
 | `mudflat-daily-share-card.ts` | 결과 공유 이미지(1080×1350 캔버스). 게임 캔버스의 가운데를 장면 칸(1080×760)으로 잘라 담는 `captureMudflatShareScene`, 장면이 있으면 위쪽에 장면을 넣은 JPEG(100KB 이하로 품질 조절), 없으면 단색 팔레트 PNG. 문구와 장면 설명은 `mudflat-daily-challenge.js`의 `mudflatDailyShareCard`·`mudflatDailyShareSceneCaption`이 정함. 장면은 `mudflat-survivor-game.tsx`의 게임 루프가 잡아(`dailyPeakSceneRef`) 원정 종료 때 `dailyScene`으로 결과 화면에 넘김 |
 | `mudflat-expedition-ranking.js` | 일반 원정 순위 규칙: KST 주 시작일(`mudflatKstWeekStart`), 쓰러진 원정의 기록 생성(`mudflatExpeditionRecord`), 정렬 비교, 기록 형식 검증(`validateMudflatExpeditionRecord`: 정수 여부·기술 목록만 확인하고 점수·채집 수 크기는 제한하지 않음) |
 | `mudflat-expedition-ranking-panel.tsx` | 메인 화면 `일반 원정 순위` 카드(주간·역대 탭)와 쓰러짐 화면 `이번 원정 기록` 등록 패널 |
 | `api/haeru-expedition/route.ts` | 원정 순위 조회·등록. 기간(이번 주 KST 월요일 날짜·`all`)은 서버가 정하고, 등록 한 번에 두 기간을 모두 반영합니다. 같은 참가자 ID면 더 좋은 기록일 때 교체, 아니면 이름만 갱신합니다. 감독모드 등록은 결과 화면마다 새로 만든 참가자 ID(`createMudflatParticipantId`)와 `supervised` 표시로 오므로 매번 새 행이 됩니다. 내 순위는 앞선 기록 수 + 1, `players`는 기간의 행 수입니다. 응답에는 참가자 ID와 `supervised`를 싣지 않아 순위에서는 구분되지 않습니다 |
 | `indexed-png.js` | 캔버스 픽셀을 256색 팔레트로 줄여 8비트 인덱스 PNG로 인코딩(`CompressionStream` 없으면 캔버스 기본 PNG로 대체) |
-| `api/haeru-daily/route.ts` | 일일 기록 조회·최초 결과 등록과 입력 검증. GET은 오늘의 상위 20명·귀환 인원·내 기록과 `previous`(어제 조건·귀환 인원·상위 3명·내 최종 기록)를 돌려줍니다. 내 순위는 같은 정렬 기준으로 앞선 귀환 기록 수를 세어 정합니다(`readParticipantRank`). 응답에는 참가자 ID를 싣지 않습니다 |
+| `api/haeru-daily/route.ts` | 일일 기록 조회·최초 결과 등록과 입력 검증. GET은 오늘의 상위 20명·귀환 인원·내 기록과 `previous`(어제 조건·귀환 인원·상위 3명·내 최종 기록)를 돌려줍니다. 내 순위는 같은 정렬 기준으로 앞선 귀환 기록 수를 세어 정합니다(`readParticipantRank`). 응답에는 참가자 ID를 싣지 않습니다. GET의 `rival`은 점수 페이스 비교 상대(오늘 1위 귀환 기록의 이름·점수·표본과, 요청한 참가자 본인 기록인지 `mine`)이며 1위 기록에 페이스가 없으면 `null`입니다. POST는 `pace`(10초마다의 점수 배열)를 받아 최고 기록과 같은 행의 `pace` 열(JSON 문자열, `drizzle/0007_mudflat_daily_pace.sql`)에 저장하고, 형식이 틀리면 기록은 받되 페이스만 비웁니다 |
 
 최상위 게임 파일에 새 순수 계산을 직접 늘리지 않습니다. 지형, 확률, 가격, 충돌 규칙은 독립 모듈로 옮기고 Node 테스트에서 검증합니다.
 
@@ -56,6 +56,8 @@
 - `choiceIds`, `nextSequence`: 기술 선택 복원과 엔티티 ID 충돌 방지용입니다.
 
 런타임의 새 필드는 저장 템플릿 검사 대상입니다. 이전 저장에도 기본값을 줄 수 있는 필드는 `decodeMudflatRun`에서 명시적으로 보완하고 테스트합니다. 의미가 달라져 안전하게 변환할 수 없으면 저장 버전을 올립니다.
+
+오늘의 갯벌의 점수 페이스 표본과 비교 상대는 그 판 동안만 메모리(`dailyPaceRef`, `dailyRivalRef`)에 두며 런타임 저장 형식에는 넣지 않습니다. 오늘의 갯벌은 이어하기 저장을 하지 않기 때문입니다.
 
 오늘의 갯벌 참가자 ID와 표시 이름은 일반 진행 저장과 별도인 브라우저 로컬 설정입니다. `/haeru-dev` 저장값 내보내기에는 포함하지 않습니다. 다른 기기로 복사하면 동일 참가자를 사칭할 수 있기 때문입니다. 공개 순위 기록은 D1의 `mudflat_daily_results`에 저장하며 `(challenge_date, participant_id)` 고유 인덱스로 하루 한 행만 유지합니다. 도전 횟수는 저장·공개하지 않고 성공 여부, 점수, 채집 수, 소요 시간 순으로 더 좋은 귀환 기록만 원자적으로 갱신합니다.
 
