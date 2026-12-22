@@ -226,7 +226,7 @@ function createSide(id, persona, race, map) {
 /**
  * learned: 최상급 경기에서 AI가 쓸 학습 묶음(stwLearnSnapshot). 재현 정보에 함께 남아 같은 경기가 다시 돌아간다.
  */
-export function createStardraftGame({ difficulty = "normal", seed = 20261101, aiSides = ["enemy"], personas = {}, races = {}, hiddenEnemyRace = false, learned = null, map = "plain", spectate = false, scoutReact = false } = {}) {
+export function createStardraftGame({ difficulty = "normal", seed = 20261101, aiSides = ["enemy"], personas = {}, races = {}, hiddenEnemyRace = false, learned = null, map = "plain", spectate = false, scoutReact = false, supervise = false } = {}) {
   const mapData = stwMapData(map);
   // scoutReact: true면 AI가 맡은 진영 모두, 배열이면 그 진영만(AI가 맡은 쪽만 뜻이 있다).
   const reactSides = (scoutReact === true ? [...aiSides] : Array.isArray(scoutReact) ? scoutReact : []).filter((side) => aiSides.includes(side));
@@ -265,6 +265,13 @@ export function createStardraftGame({ difficulty = "normal", seed = 20261101, ai
   // AI 대 AI 관전: 양쪽 모두 AI가 운영하고 사람은 지켜보기만 한다(화면이 조작을 막고 전장 전체를 보여 준다).
   // 엔진 규칙은 일반 경기와 같다(시야·은폐·탐지·인구 그대로, 난이도 보정은 사람 상대일 때만 붙으므로 없다).
   if (spectate) state.spectate = true;
+  // 감독 경기: 내 진영(player)도 AI가 운영하고, 사람은 전략·주력 구성·운영 성향과 개략적인 지시(directive 명령)만 내린다.
+  // 상대 진영의 난이도 보정은 사람과 싸울 때처럼 그대로 붙는다(handicapOf).
+  if (supervise && state.aiSides.includes("player")) {
+    state.supervise = true;
+    state.replay.setup.supervise = true;
+    state.sides.player.directives = { posture: "balanced", mix: [], correct: true };
+  }
   // 정찰 대응 모드: 이 진영들의 AI는 정찰로 상대 전략을 읽고 맞대응 전략으로 갈아탄다(stardraft-ai.js의 reactToScout).
   if (reactSides.length) state.scoutReact = reactSides;
   const master = Boolean(STW_DIFFICULTIES[state.difficulty].master);
@@ -405,9 +412,93 @@ function mineralRate(count, rate = 1) {
   return (full + over * STW_ECONOMY.overflowRate) * STW_ECONOMY.mineralRate * rate;
 }
 
+/** 감독이 주력 구성으로 고를 수 있는 유닛(종족별 전투·지원 유닛. 합체·수송·탐지 전용 유닛은 뺀다). */
+export const STW_SUPERVISE_UNITS = {
+  protoss: ["zealot", "dragoon", "templar", "dark", "reaver", "scout", "corsair", "carrier", "arbiter"],
+  terran: ["marine", "firebat", "medic", "ghost", "vulture", "tank", "goliath", "wraith", "valkyrie", "vessel", "battlecruiser"],
+  zerg: ["zergling", "hydra", "lurker", "mutalisk", "scourge", "guardian", "devourer", "queen", "defiler", "ultra"],
+};
+/** 감독 지시: 전략을 다시 바꿀 수 있기까지의 시간(초), 주력 구성의 최대 종류 수, 후퇴·수비 지시의 기본 시간(초). */
+export const STW_SUPERVISE = { personaCooldown: 60, mixMax: 3, holdSeconds: 60, postures: ["aggressive", "balanced", "defensive"] };
+const POSTURE_NAME = { aggressive: "공격적", balanced: "균형", defensive: "수비적" };
+const MIX_WEIGHT_NAME = { 3: "주력", 2: "보조", 1: "소량" };
+
+/**
+ * 감독 지시(감독 경기의 내 진영만). 지시는 record.directives에 남고 AI가 판단할 때 읽는다(stardraft-ai.js의 supervise*).
+ * - persona: 전략 바꾸기(같은 종족의 AI 성향, STW_SUPERVISE.personaCooldown초에 한 번). 이미 지은 건물·끝낸 연구는 살린다.
+ * - mix: 주력 구성 [{ type, weight: 3 주력·2 보조·1 소량 }] 최대 STW_SUPERVISE.mixMax종류. 빈 배열이면 전략의 기본 구성으로 돌아간다.
+ * - posture: 운영 성향(aggressive·balanced·defensive): 출격 규모와 시야 판단 철수 기준이 바뀐다.
+ * - attack: 지금 총공격(출격 조건을 보지 않고 나가, 그 공격이 끝날 때까지 시야 판단으로 돌아서지 않는다).
+ * - hold: 후퇴·수비(seconds초, 기본 STW_SUPERVISE.holdSeconds) 동안 병력을 불러들이고 출격하지 않는다.
+ * - correct: AI 보정 허용(주력 구성에 없어도 위급할 때 탐지·대공 유닛을 섞는다).
+ */
+function applyDirective(state, side, record, command) {
+  if (!state.supervise || side !== "player") return fail("감독 경기에서만 쓸 수 있습니다");
+  const directives = (record.directives ??= { posture: "balanced", mix: [], correct: true });
+  switch (command.kind) {
+    case "persona": {
+      const persona = STW_AI_PERSONAS[command.persona];
+      if (!persona || (persona.race ?? "protoss") !== record.race) return fail("이 종족의 전략이 아닙니다");
+      if (record.persona === persona.id) return fail("이미 그 전략입니다");
+      const wait = directives.personaAt === undefined ? 0 : directives.personaAt + STW_SUPERVISE.personaCooldown - state.time;
+      if (wait > 0) return fail(`전략은 ${Math.ceil(wait)}초 뒤에 다시 바꿀 수 있습니다`);
+      directives.personaAt = state.time;
+      directives.personaFrom = record.persona;
+      record.persona = persona.id;
+      delete record.plan;
+      pushLog(state, side, `감독 지시: 전략을 ${withKoreanDirection(persona.name)} 바꿉니다. 지은 건물과 끝낸 연구는 그대로 씁니다.`, "order");
+      return { ok: true };
+    }
+    case "mix": {
+      const list = Array.isArray(command.mix) ? command.mix : [];
+      const allowed = STW_SUPERVISE_UNITS[record.race] ?? [];
+      const seen = new Set();
+      const mix = [];
+      for (const item of list) {
+        if (!item || !allowed.includes(item.type) || seen.has(item.type)) return fail("고를 수 없는 유닛입니다");
+        const weight = [1, 2, 3].includes(item.weight) ? item.weight : 2;
+        seen.add(item.type);
+        mix.push({ type: item.type, weight });
+      }
+      if (mix.length > STW_SUPERVISE.mixMax) return fail(`주력 구성은 ${STW_SUPERVISE.mixMax}종류까지 고를 수 있습니다`);
+      directives.mix = mix;
+      pushLog(state, side, mix.length
+        ? `감독 지시: 주력 구성 바꿈 · ${mix.map((item) => `${MIX_WEIGHT_NAME[item.weight]} ${STW_UNITS[item.type].name}`).join(" · ")}`
+        : "감독 지시: 주력 구성을 전략의 기본 구성으로 돌립니다.", "order");
+      return { ok: true };
+    }
+    case "posture": {
+      if (!STW_SUPERVISE.postures.includes(command.value)) return fail("알 수 없는 운영 성향입니다");
+      directives.posture = command.value;
+      pushLog(state, side, `감독 지시: 운영 성향을 ${withKoreanDirection(POSTURE_NAME[command.value])} 합니다.`, "order");
+      return { ok: true };
+    }
+    case "attack": {
+      directives.attackAt = state.time;
+      delete directives.holdUntil;
+      pushLog(state, side, "감독 지시: 지금 총공격합니다.", "order");
+      return { ok: true };
+    }
+    case "hold": {
+      const seconds = Number.isFinite(command.seconds) && command.seconds > 0 ? Math.min(300, command.seconds) : STW_SUPERVISE.holdSeconds;
+      directives.holdUntil = state.time + seconds;
+      delete directives.attackAt;
+      pushLog(state, side, `감독 지시: 병력을 불러들여 ${Math.round(seconds)}초 동안 수비합니다.`, "order");
+      return { ok: true };
+    }
+    case "correct": {
+      directives.correct = Boolean(command.value);
+      pushLog(state, side, directives.correct ? "감독 지시: 위급하면 AI가 탐지·대공 유닛을 섞습니다." : "감독 지시: 주력 구성 그대로만 뽑습니다.", "order");
+      return { ok: true };
+    }
+    default:
+      return fail("알 수 없는 지시입니다");
+  }
+}
+
 /** 사람과 싸우는 AI 진영이면 그 난이도 설정을 준다. 난이도의 핸디캡(수입·생산 속도·초심자 제한)은 이 진영에만 붙는다. */
 function handicapOf(state, side) {
-  return side === "enemy" && state.aiSides.includes("enemy") && !state.aiSides.includes("player") ? STW_DIFFICULTIES[state.difficulty] : null;
+  return side === "enemy" && state.aiSides.includes("enemy") && (!state.aiSides.includes("player") || state.supervise) ? STW_DIFFICULTIES[state.difficulty] : null;
 }
 
 function incomeMultiplier(state, side) {
@@ -1142,6 +1233,8 @@ function runCommand(state, side, command) {
       for (const building of buildings) building.line = command.unit ?? null;
       return { ok: true };
     }
+    case "directive":
+      return applyDirective(state, side, record, command);
     case "merge": {
       // 하이템플러 2기를 아콘으로 합친다. 에너지가 적은 쌍부터. 프로토스 전용.
       if (record.race !== "protoss") return fail("프로토스만 쓸 수 있습니다");

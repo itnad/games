@@ -1,6 +1,7 @@
 // 스타드래프트 AI. 플레이어와 같은 stwCommand만 쓴다.
 // 성향마다 빌드 순서와 출격 규모가 다르다. 프로토스·테란·저그가 같은 틀을 쓴다.
-import { STW_AI_PERSONAS, STW_BUILDINGS, STW_DEFENSE_REACH, STW_DIFFICULTIES, STW_RACES, STW_RESEARCH, STW_SPELLS, STW_UNITS } from "./stardraft-data.js";
+import { STW_AI_PERSONAS, STW_BUILDINGS, STW_DEFENSE_REACH, STW_DIFFICULTIES, STW_PRODUCER_UNITS, STW_PRODUCERS, STW_RACES, STW_RESEARCH, STW_SPELLS, STW_UNITS } from "./stardraft-data.js";
+import { withKoreanObject } from "../korean-particles.js";
 import { STW_SCOUT_COUNTERS } from "./stardraft-counters.js";
 import { stwIntelTag, stwLearnSwitch } from "./stardraft-learn.js";
 import {
@@ -443,6 +444,195 @@ function armySafe(state, side, memory, persona) {
 }
 
 export function stwAiThink(state, side) {
+  const supervised = Boolean(state.supervise) && side === "player";
+  if (!supervised) return aiThink(state, side);
+  const memory = (state.sides[side].ai ??= { nextThink: 0, step: 0, wave: 0, attacking: false, waveStart: 0 });
+  if (state.time < memory.nextThink) return;
+  supervisePersona(state, side, memory);
+  aiThink(state, side);
+  superviseProduction(state, side, memory);
+}
+
+/** 감독 경기의 지시(내 진영만). 일반 경기·상대 진영은 null. */
+function directivesOf(state, side) {
+  return state.supervise && side === "player" ? state.sides[side].directives ?? null : null;
+}
+
+/** AI 의도 줄: 감독 경기의 내 진영만, 지금 무엇을 하려는지(왜 기다리는지·왜 물러났는지) 한 줄로 남긴다. */
+function intent(state, side, text) {
+  if (state.supervise && side === "player") state.sides[side].intent = { text, at: state.time };
+}
+
+/** 운영 성향별 출격 규모 배율과 시야 판단 철수 기준(우리 < 적 × 이 값이면 물러난다). */
+const POSTURE = {
+  aggressive: { size: 0.75, sight: 0.45 },
+  balanced: { size: 1, sight: SIGHT_RETREAT },
+  defensive: { size: 1.3, sight: 0.8 },
+};
+
+/**
+ * 감독이 전략을 바꿨으면(record.persona가 달라졌으면) 새 빌드 순서를 처음부터 다시 보되, 이미 가진 건물·끝낸 연구는 한 것으로 친다.
+ * 출격 차례(wave)는 이어 간다.
+ */
+function supervisePersona(state, side, memory) {
+  const record = state.sides[side];
+  if (memory.personaSeen !== undefined && memory.personaSeen !== record.persona) {
+    memory.done = [];
+    memory.built = [];
+    memory.step = 0;
+    delete memory.committedAt;
+    markOwnedSteps(state, side, buildOrder(state, side, record.persona), memory);
+  }
+  memory.personaSeen = record.persona;
+}
+
+/** 이 유닛을 지금 뽑을 수 있는지(생산 건물·필요 건물·필요 연구가 모두 끝났는지). */
+function unitReady(state, side, type) {
+  const def = STW_UNITS[type];
+  return stwHas(state, side, def.from) && (!def.requires || stwHas(state, side, def.requires)) && (!def.requiresResearch || stwResearchDone(state, side, def.requiresResearch));
+}
+
+/** 건물 하나를 갖추기 위한 다음 단계: 이미 있으면 null(짓는 중이면 기다림), 없으면 선행 건물·연구부터. */
+function buildingStep(state, side, type) {
+  if (stwOwnBuildings(state, side, type).length) return stwHas(state, side, type) ? null : { wait: type };
+  const def = STW_BUILDINGS[type];
+  const before = (def.requires && buildingStep(state, side, def.requires)) || (def.requiresResearch && researchStep(state, side, def.requiresResearch));
+  return before || { build: type };
+}
+
+/** 연구 하나를 끝내기 위한 다음 단계(연구하는 건물과 선행 연구·건물부터). */
+function researchStep(state, side, id) {
+  const status = state.sides[side].research[id];
+  if (status === "done") return null;
+  if (status) return { wait: id };
+  const def = STW_RESEARCH[id];
+  const at = buildingStep(state, side, def.at);
+  if (at) return at;
+  for (const need of def.requires ?? []) {
+    const step = STW_RESEARCH[need] ? researchStep(state, side, need) : STW_BUILDINGS[need] ? buildingStep(state, side, need) : null;
+    if (step) return step;
+  }
+  return { research: id };
+}
+
+/** 유닛을 뽑을 수 있게 되기까지 다음 단계(생산 건물 → 필요 건물 → 필요 연구). 이미 뽑을 수 있으면 null. */
+function techStep(state, side, type) {
+  const def = STW_UNITS[type];
+  for (const building of [def.from, def.requires]) {
+    if (!building || !STW_BUILDINGS[building]) continue;
+    const step = buildingStep(state, side, building);
+    if (step) return step;
+  }
+  return def.requiresResearch ? researchStep(state, side, def.requiresResearch) : null;
+}
+
+/** 공중을 칠 수 있는 유닛인지. */
+function hitsAir(type) {
+  const def = STW_UNITS[type];
+  return Boolean(def?.damage) && (def.targets === "air" || def.targets === "both");
+}
+
+/**
+ * 감독의 주력 구성(directives.mix)대로 생산 라인을 다시 건다(AI가 성향대로 건 라인 위에 덮어쓴다).
+ * - 생산 건물마다, 그 건물에서 뽑을 수 있는 구성 유닛 가운데 목표 비중(주력 3·보조 2·소량 1)보다 가장 모자란 것을 건다. 인구로 센다.
+ * - 아직 못 뽑는 구성 유닛은 필요한 건물·연구를 하나씩 올린다(techStep).
+ * - 구성 유닛을 뽑지 못하는 생산 건물은 쉰다(자원을 구성 유닛과 테크에 모은다). 구성 유닛이 하나도 준비되지 않았으면 AI의 라인을 그대로 둔다.
+ * - AI 보정 허용(correct)이면 위급할 때 AI가 건 탐지·대공 유닛 라인과, 경계 중의 다른 생산 건물 라인은 남긴다.
+ */
+function superviseProduction(state, side, memory) {
+  const record = state.sides[side];
+  const directives = record.directives;
+  const mix = directives?.mix ?? [];
+  if (!mix.length) {
+    record.mixStatus = null;
+    return;
+  }
+  const missing = mix.filter((item) => !unitReady(state, side, item.type));
+  const waiting = [];
+  // 아껴 둘 자원: 아직 못 뽑는 구성 유닛의 다음 테크(건물·연구) 값. 모자라면 구성 유닛 생산을 잠시 멈춘다
+  // (캐리어 주력 + 드라군 보조에서 드라군이 광물·가스를 다 써 플릿 비컨을 9분 넘게 못 지었다).
+  let saving = null;
+  for (const item of missing) {
+    const step = techStep(state, side, item.type);
+    if (!step) continue;
+    const cost = step.build ? STW_BUILDINGS[step.build] : step.research ? STW_RESEARCH[step.research] : null;
+    if (cost && !saving && (record.minerals < cost.minerals || record.gas < (cost.gas ?? 0))) saving = { name: cost.name };
+    if (step.build) {
+      stwCommand(state, side, { type: "build", building: step.build });
+      waiting.push(`${STW_UNITS[item.type].name}: ${STW_BUILDINGS[step.build].name} 건설`);
+    } else if (step.research) {
+      stwCommand(state, side, { type: "research", research: step.research });
+      waiting.push(`${STW_UNITS[item.type].name}: ${STW_RESEARCH[step.research].name} 연구`);
+    } else {
+      waiting.push(`${STW_UNITS[item.type].name}: ${STW_BUILDINGS[step.wait]?.name ?? STW_RESEARCH[step.wait]?.name} 기다림`);
+    }
+  }
+  record.mixStatus = waiting.length ? waiting : null;
+  // 가스를 쓰는 구성 유닛이 있으면 가스 건물을 빈 간헐천마다 짓는다(AI 성향의 빌드가 가스 건물 하나로 버티는 경우).
+  const refinery = STW_RACES[record.race].refinery;
+  if (mix.some((item) => STW_UNITS[item.type].gas > 0) && refinery && record.minerals >= STW_BUILDINGS[refinery].minerals + 50 && stwBuildCheck(state, side, refinery).ok) {
+    stwCommand(state, side, { type: "build", building: refinery });
+  }
+  if (saving) record.mixStatus = [...(record.mixStatus ?? []), `${saving.name} 자원을 모으는 중`];
+  // 테크는 한 번만 사면 되므로 구성 유닛 생산보다 먼저다: 모을 동안은 구성 유닛 생산을 모두 쉰다(히드라 주력이 광물을 다 써 럴커 변태를 5분 넘게 못 했다).
+  const available = mix.filter((item) => unitReady(state, side, item.type) && !saving);
+  if (!available.length) return;
+  const supplyOf = (type) => STW_UNITS[type].supply || 0.5;
+  const share = {};
+  for (const item of mix) share[item.type] = 0;
+  for (const unit of state.units) if (unit.side === side && unit.hp > 0 && share[unit.type] !== undefined) share[unit.type] += supplyOf(unit.type);
+  const totalWeight = mix.reduce((sum, item) => sum + item.weight, 0);
+  const deficit = (item) => share[item.type] / (item.weight / totalWeight);
+  // 가장 모자란 구성 유닛을 지금 살 수 없으면, 그보다 비중이 낮은 구성 유닛은 잠시 쉰다(싼 유닛이 자원을 먼저 가져가
+  // 캐리어 주력이 플릿 비컨을 갖추고도 한 기도 못 나왔다).
+  const neediest = available.reduce((best, item) => (deficit(item) < deficit(best) ? item : best), available[0]);
+  const unitCost = STW_UNITS[neediest.type];
+  const short = record.minerals < unitCost.minerals || record.gas < unitCost.gas;
+  // 목표 비중을 넉넉히 넘긴 구성 유닛도 쉰다(배럭 셋이 해병만 뽑아 탱크 주력 구성이 해병 47 : 탱크 4가 되었다).
+  const counted = Object.values(share).reduce((sum, value) => sum + value, 0);
+  const over = (item) => counted >= 10 && deficit(item) > Math.max(1, deficit(neediest)) * 1.5;
+  const paused = (item) => item !== neediest && ((short && item.weight < neediest.weight) || over(item));
+  // 광물이 남는데 가장 모자란 구성 유닛의 생산 건물이 적으면 하나 더 짓는다(셋까지, 해처리는 AI의 확장 규칙에 맡긴다).
+  const producer = STW_UNITS[neediest.type].from;
+  if (record.minerals >= 400 && producer !== "hatchery" && stwOwnBuildings(state, side, producer).length < 3 && stwBuildCheck(state, side, producer).ok) {
+    stwCommand(state, side, { type: "build", building: producer });
+  }
+  // AI 보정: 적 공중이 많은데 구성에 대공이 없거나, 숨은 적을 봤는데 탐지 유닛이 없으면 AI가 건 그 유닛 라인은 남긴다.
+  const correct = directives.correct !== false;
+  const airEmergency = correct && airThreat(state, side) > 0.3 && !mix.some((item) => hitsAir(item.type));
+  const hasDetector = state.units.some((unit) => unit.side === side && STW_UNITS[unit.type].detector && unit.type !== "overlord");
+  const cloakEmergency = correct && record.sawCloakAt !== undefined && state.time - record.sawCloakAt < 150 && record.race !== "zerg" && !hasDetector;
+  // 기지가 공격받는 동안(적 전투 유닛 3기 이상이 본진·앞마당 16칸 안)에는 구성에 없는 유닛을 뽑는 생산 건물도 AI 라인대로 돌린다.
+  const bases = ["main", "natural"].map((base) => stwNexus(state, side, base)).filter(Boolean);
+  const raided = correct && state.units.filter((unit) => unit.side !== side && unit.hp > 0 && STW_UNITS[unit.type].damage && !STW_UNITS[unit.type].worker
+    && bases.some((nexus) => Math.hypot(unit.x - nexus.x, unit.y - nexus.y) < 16)).length >= 3;
+  let kept = null;
+  const producers = state.buildings.filter((building) => building.side === side && STW_PRODUCERS.includes(building.type) && stwDone(building)).sort((a, b) => a.id - b.id);
+  for (const building of producers) {
+    const aiLine = building.line;
+    if (aiLine && ((airEmergency && hitsAir(aiLine)) || (cloakEmergency && STW_UNITS[aiLine].detector))) {
+      kept = aiLine;
+      continue;
+    }
+    const options = available.filter((item) => STW_PRODUCER_UNITS[building.type]?.includes(item.type) && !paused(item));
+    if (!options.length) {
+      if (raided && aiLine) continue;
+      if (aiLine) stwCommand(state, side, { type: "line", buildingId: building.id, unit: null });
+      continue;
+    }
+    const pick = options.reduce((best, item) => (deficit(item) < deficit(best) ? item : best), options[0]);
+    share[pick.type] += supplyOf(pick.type);
+    if (building.line !== pick.type) stwCommand(state, side, { type: "line", buildingId: building.id, unit: pick.type });
+  }
+  if (kept && state.time - (memory.correctNoteAt ?? -999) > 30) {
+    memory.correctNoteAt = state.time;
+    const reason = airEmergency && hitsAir(kept) ? "적 공중이 많은데 구성에 대공이 없어" : "숨은 적을 봤는데 탐지 유닛이 없어";
+    state.log.push({ id: state.nextId++, time: state.time, side, text: `AI 보정: ${reason} ${withKoreanObject(STW_UNITS[kept].name)} 섞습니다.`, tone: "warn" });
+    if (state.log.length > 40) state.log.splice(0, state.log.length - 40);
+  }
+}
+
+function aiThink(state, side) {
   const record = state.sides[side];
   const settings = STW_DIFFICULTIES[state.difficulty];
   record.ai ??= { nextThink: 0, step: 0, wave: 0, attacking: false, waveStart: 0 };
@@ -450,20 +640,22 @@ export function stwAiThink(state, side) {
   if (state.time < memory.nextThink) return;
   memory.nextThink = state.time + settings.thinkEvery;
   const race = STW_RACES[record.race ?? "protoss"];
-  switchStrategy(state, side, memory);
+  // 감독 경기의 내 진영은 AI가 스스로 전략을 바꾸지 않는다(전략은 감독이 정한다).
+  const supervised = Boolean(state.supervise) && side === "player";
+  if (!supervised) switchStrategy(state, side, memory);
 
   // 0. 정찰과 위협 판단: 일꾼 1기를 두 번 정찰 보내고, 이른 러시 조짐이나 침입을 보면 경계 태세로 들어간다.
   // 2분에 첫 정찰(상대 두 번째 생산 건물이 설 무렵 도착), 3분 30초에 두 번째 정찰.
   if (!memory.scouted && state.time >= 120 && record.probes >= 7 && stwCommand(state, side, { type: "scout" }).ok) memory.scouted = true;
   if (memory.scouted && !memory.scouted2 && state.time >= 210 && record.probes >= 8 && stwCommand(state, side, { type: "scout" }).ok) memory.scouted2 = true;
-  if (settings.master) readOpponent(state, side, record, memory);
+  if (settings.master && !supervised) readOpponent(state, side, record, memory);
   // 정찰 대응 모드: 정찰은 평소의 두 번(2분·3분 30초)만 보내고, 그 뒤로는 병력이 본 것으로 읽는다.
   // 5분 30초·7분 30초·9분 30초에 일꾼을 더 보내 봤더니 읽는 판 수는 그대로인데, 전략을 갈아타지 않은 판의 승률이
   // 같은 시드의 전략 고정 경기보다 51% → 44%로 떨어졌다(일꾼 3기 값). 빼면 52% → 52%로 같다.
   const reactive = Boolean(state.scoutReact?.includes(side));
   const alert = assessThreat(state, side, memory);
   const visibleFoes = trackFoe(state, side, memory);
-  if (reactive) reactToScout(state, side, record, memory, visibleFoes);
+  if (reactive && !supervised) reactToScout(state, side, record, memory, visibleFoes);
   // 지금 따르는 성향: 프로토스·저그의 테크 성향은 수비가 안정될 때까지 기본 빌드(드라군·히드라 운영)로 시작한다.
   // chosen: 고른 성향 그대로(빌드 순서·테크 단계·폭탄 드랍 규칙). persona: 그 밖의 판단에 쓰는 성향(셔틀 폭탄 드랍은 바탕 성향을 따른다).
   const chosen = openingPersona(state, side, memory, race, alert);
@@ -1706,6 +1898,10 @@ function ensureDefense(state, side, race, count) {
 
 function manageArmy(state, side, persona, memory, settings, { holdHome = false, alert = false, shuttleBomb = null } = {}) {
   const record = state.sides[side];
+  // 감독 지시(감독 경기의 내 진영만): 운영 성향·총공격·후퇴 수비·주력 구성.
+  const directives = directivesOf(state, side);
+  const posture = POSTURE[directives?.posture] ?? POSTURE.balanced;
+  const mixed = Boolean(directives?.mix?.length);
   // 기지에 들어온 적에게 지금 힘이 밀리면 하나씩 맞서지 않고 모았다가 함께 친다.
   const muster = musterAtHome(state, side, memory);
   if (muster) {
@@ -1746,6 +1942,9 @@ function manageArmy(state, side, persona, memory, settings, { holdHome = false, 
   if (threat >= 3 && army.attack.length && army.attack.length < threat * 1.5) {
     stwCommand(state, side, { type: "retreat" });
     memory.attacking = false;
+    if (directives) delete directives.attackAt;
+    memory.directedWave = false;
+    intent(state, side, `기지에 적 ${threat}기가 들어와 병력을 불러들입니다`);
     return;
   }
 
@@ -1829,17 +2028,44 @@ function manageArmy(state, side, persona, memory, settings, { holdHome = false, 
     }
   }
 
+  // 감독 지시: 후퇴·수비 동안은 병력을 불러들이고 나가지 않는다.
+  if (directives?.holdUntil !== undefined) {
+    if (state.time < directives.holdUntil) {
+      if (army.attack.length) stwCommand(state, side, { type: "retreat" });
+      memory.attacking = false;
+      memory.directedWave = false;
+      intent(state, side, `감독 지시로 수비 중 · ${Math.ceil(directives.holdUntil - state.time)}초 남음`);
+      return;
+    }
+    delete directives.holdUntil;
+  }
+  // 감독 지시: 총공격. 출격 조건을 보지 않고 지금 나가고, 그 공격이 끝날 때까지 시야 판단으로 돌아서지 않는다.
+  if (directives?.attackAt !== undefined && !memory.directedWave) {
+    if (!army.fighters.length && !army.attackers.length) {
+      delete directives.attackAt;
+      intent(state, side, "총공격할 병력이 없습니다");
+      return;
+    }
+    if (army.fighters.length) stwCommand(state, side, { type: "attack" });
+    memory.attacking = true;
+    memory.directedWave = true;
+    memory.waveStart = stwArmy(state, side).attackers.length;
+    intent(state, side, `감독 지시로 총공격 · ${memory.waveStart}기`);
+    return;
+  }
   if (memory.attacking) {
     // 시야 판단: 공격 병력 곁(12칸)에 보이는 적 전투 병력과 방어 건물의 힘이 우리 공격 병력보다 크게 앞서면(우리 < 적 × 0.6)
     // 맞붙기 전이라도 물러난다. 짐작이 아니라 눈앞의 실제 적으로 따진다. 예전에는 싸워서 병력의 65%를 잃은 뒤에야 물러났다
     // (4:04에 저글링 11기가 질럿 8기에 들어가 전멸). 물러난 뒤 45초 동안은 그때 본 적보다 1.25배 넘게 강해져야 다시 나간다.
-    const sight = !allIn && army.attackers.length ? sightBalance(state, side, army.attackers) : null;
-    if (sight && sight.foe > 0 && sight.own < sight.foe * SIGHT_RETREAT) {
+    // 운영 성향이 철수 기준을 바꾸고(공격적 0.45 · 균형 0.6 · 수비적 0.8), 감독의 총공격은 돌아서지 않는다.
+    const sight = !allIn && !memory.directedWave && army.attackers.length ? sightBalance(state, side, army.attackers) : null;
+    if (sight && sight.foe > 0 && sight.own < sight.foe * posture.sight) {
       stwCommand(state, side, { type: "retreat" });
       memory.attacking = false;
       memory.abortedAt = state.time;
       memory.abortFoe = sight.foe;
       memory.aborts = (memory.aborts ?? 0) + 1;
+      intent(state, side, `눈앞의 적이 더 강해 물러납니다 · 우리 힘이 적의 ${(sight.own / sight.foe).toFixed(1)}배`);
       return;
     }
     // 지원 유닛은 세지 않는다. 싸우는 유닛이 출격 때의 35% 아래로 줄면 후퇴.
@@ -1847,6 +2073,9 @@ function manageArmy(state, side, persona, memory, settings, { holdHome = false, 
       if (army.attack.length) stwCommand(state, side, { type: "retreat" });
       memory.attacking = false;
       memory.wave += 1;
+      intent(state, side, army.attackers.length ? `출격 병력을 많이 잃어 물러납니다 · ${army.attackers.length}/${memory.waveStart}기 남음` : "출격 병력이 모두 쓰러졌습니다");
+      if (memory.directedWave && directives) delete directives.attackAt;
+      memory.directedWave = false;
       // 저글링 위주 공격이 방어 건물을 낀 수비에 막혔으면 운영으로 돌아선다(9분 전, 한 경기에 한 번).
       const defensesSeen = Object.values(record.seen).some((item) => STW_BUILDINGS[item.type]?.damage);
       if (record.race === "zerg" && state.time < 540 && memory.macroUntil === undefined && (memory.waveLings ?? 0) >= 0.5 && defensesSeen) {
@@ -1859,11 +2088,13 @@ function manageArmy(state, side, persona, memory, settings, { holdHome = false, 
     if (allIn && army.fighters.length >= 4 && army.attackers.length) stwCommand(state, side, { type: "attack" });
     // 저글링 물량은 끊임없이 밀어붙인다: 싸우는 동안 새로 나온 저글링이 12기 모이면 바로 뒤따라 보낸다.
     else if (persona === "ling" && army.fighters.length >= 12 && army.attackers.length) stwCommand(state, side, { type: "attack" });
+    if (memory.attacking) intent(state, side, `${memory.directedWave ? "감독 지시로 " : ""}공격 중 · ${army.attackers.length}기`);
     return;
   }
   if (holdHome && !allIn) {
     if (army.attack.length) stwCommand(state, side, { type: "retreat" });
     memory.attacking = false;
+    intent(state, side, "탐지 수단이 없어 집에서 기다립니다");
     return;
   }
   // 질럿 러시는 테란 상대로 첫 공격을 8기가 모였을 때 한꺼번에 보낸다. 4기씩 나눠 3분에 벙커로 들어가 셋을 잃고,
@@ -1874,7 +2105,7 @@ function manageArmy(state, side, persona, memory, settings, { holdHome = false, 
   const listed = waves[Math.min(memory.wave, waves.length - 1)] + Math.max(0, memory.wave - waves.length + 1) * 4;
   // 적 방어 건물(캐논·벙커·성큰)을 본 만큼 더 모아서 간다(하나당 4기, 최대 12기). 방어 건물은 기지 전체를 지키므로 소수로 찔러 봐야 손해다.
   const defenses = Object.values(record.seen).filter((memoryItem) => STW_BUILDINGS[memoryItem.type]?.damage).length;
-  let size = allIn ? 1 : Math.round(Math.min(WAVE_CAP[persona] ?? 40, listed + Math.min(12, defenses * 4)) * settings.waveScale);
+  let size = allIn ? 1 : Math.round(Math.min(WAVE_CAP[persona] ?? 40, listed + Math.min(12, defenses * 4)) * settings.waveScale * posture.size);
   // 경계 중에는 짐작한 적 병력보다 전투력이 넉넉히(1.5배) 앞설 때까지 집에서 버틴다(보이지 않는 적 본진의 병력까지 센다).
   // 수로만 세면 해병 16기가 질럿 8기를 이길 줄 알고 나갔다가 열린 곳에서 녹는다.
   // 적 전투 병력이 우리 진영 절반에 보이면(웨이브가 들어오는 중) 나가지 않고 방어 건물 곁에서 먼저 받아친다. 길 한가운데서 맞붙으면 방어 건물이 놀고, 저글링처럼 열린 곳에서 약한 병력은 녹는다.
@@ -1904,10 +2135,10 @@ function manageArmy(state, side, persona, memory, settings, { holdHome = false, 
   const abortHold = !allIn && memory.abortedAt !== undefined && state.time - memory.abortedAt < 45 && armyPower(army.fighters) < (memory.abortFoe ?? 0) * 1.25;
   const macroHold = !allIn && memory.macroUntil !== undefined && state.time < memory.macroUntil && (record.probes < 30 || !stwNexus(state, side, "natural"));
   // 고스트 특수전: 락다운을 쓸 수 있는(에너지 100 이상) 고스트가 넷 모일 때까지 방어 건물 곁에서 기다린다. 14분이 지나면 그냥 나간다.
-  const ghostHold = persona === "ghost" && !allIn && state.time < 840
+  const ghostHold = persona === "ghost" && !mixed && !allIn && state.time < 840
     && (!stwResearchDone(state, side, "lockdown") || army.fighters.filter((unit) => unit.type === "ghost" && unit.energy >= STW_SPELLS.lockdown.energy).length < 4);
   // 럴커 저글링: 럴커가 넷 모일 때까지 나가지 않는다(저글링만으로 먼저 나가 녹지 않게). 10분이 지나면 그냥 나간다.
-  const lurkerHold = persona === "lurker" && !allIn && state.time < LURKER_HOLD_UNTIL && army.fighters.filter((unit) => unit.type === "lurker").length < LURKER_FIRST_WAVE;
+  const lurkerHold = persona === "lurker" && !mixed && !allIn && state.time < LURKER_HOLD_UNTIL && army.fighters.filter((unit) => unit.type === "lurker").length < LURKER_FIRST_WAVE;
   if (fighterCount >= size && !outgunned && !fortified && !lingsIntoBio && !macroHold && !abortHold && !ghostHold && !lurkerHold && threat < 3) {
     const value = (type) => STW_UNITS[type].minerals + STW_UNITS[type].gas;
     const total = army.fighters.reduce((sum, unit) => sum + value(unit.type), 0);
@@ -1918,6 +2149,18 @@ function manageArmy(state, side, persona, memory, settings, { holdHome = false, 
     keepHomeGuard(state, side, record);
     memory.attacking = true;
     memory.waveStart = stwArmy(state, side).attackers.length;
+    intent(state, side, `출격 · ${memory.waveStart}기`);
+  } else if (state.supervise && side === "player") {
+    const have = Math.round(fighterCount);
+    intent(state, side, threat >= 3 ? `기지에 들어온 적 ${threat}기를 받아칩니다`
+      : outgunned ? "들어오는 적이 더 강해 집에서 버팁니다"
+        : fortified ? `적 방어선과 병력이 더 강해 병력을 모읍니다 · ${have}기`
+          : lingsIntoBio ? "저글링으로는 바이오닉을 이기기 어려워 더 모읍니다"
+            : macroHold ? "운영으로 돌아서는 중이라 일꾼과 앞마당을 먼저 갖춥니다"
+              : abortHold ? "물러난 뒤라 그때 본 적보다 강해질 때까지 기다립니다"
+                : ghostHold ? "락다운을 쓸 고스트 넷을 기다립니다"
+                  : lurkerHold ? "럴커 넷을 기다립니다"
+                    : `병력을 모으는 중 · ${have}/${size}기`);
   }
 }
 

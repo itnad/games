@@ -32,6 +32,8 @@ import {
   stwTapAttacks,
   stwWorkerSplit,
   stepStardraft,
+  STW_SUPERVISE,
+  STW_SUPERVISE_UNITS,
 } from "../app/stardraft/stardraft-engine.js";
 import { stwAiThink, stwReadPersona, stwScoutCounter } from "../app/stardraft/stardraft-ai.js";
 import { STW_SCOUT_COUNTERS } from "../app/stardraft/stardraft-counters.js";
@@ -5359,7 +5361,7 @@ test("스타드래프트의 브라우저 저장 키는 모두 paperoid-stardraft
   const storage = await import("../app/stardraft/stardraft-storage.js");
   assert.deepEqual(Object.values(storage.STW_STORAGE_KEYS).sort(), [
     "paperoid-stardraft-daily-name-v1", "paperoid-stardraft-daily-participant-v1", "paperoid-stardraft-history", "paperoid-stardraft-lab", "paperoid-stardraft-lab-presets", "paperoid-stardraft-learning", "paperoid-stardraft-record",
-    "paperoid-stardraft-save", "paperoid-stardraft-theme-v2", "paperoid-stardraft-tips-seen",
+    "paperoid-stardraft-save", "paperoid-stardraft-supervise-record", "paperoid-stardraft-theme-v2", "paperoid-stardraft-tips-seen",
   ]);
   assert.deepEqual(Object.keys(storage), ["STW_STORAGE_KEYS"]);
 });
@@ -5585,10 +5587,106 @@ test("오늘의 대전: API는 서버가 정한 조건으로만 받고, 화면�
   assert.match(byRace, /DROP INDEX `stardraft_daily_results_date_participant_unique`/);
   assert.match(byRace, /CREATE UNIQUE INDEX `stardraft_daily_results_date_race_participant_unique` ON `stardraft_daily_results` \(`challenge_date`,`player_race`,`participant_id`\)/);
   // 화면: 저장하지 않고, 전적·학습 자료·최근 경기에 넣지 않으며, 이긴 경기만 올린다.
-  assert.match(gameSource, /if \(state\.status !== "playing" \|\| state\.lab \|\| state\.spectate \|\| state\.daily\) return;/);
+  assert.match(gameSource, /if \(state\.status !== "playing" \|\| state\.lab \|\| state\.spectate \|\| state\.daily \|\| state\.supervise\) return;/);
   assert.match(gameSource, /if \(game\.daily\) \{\s*if \(game\.winner === "player"\) sendDaily\(game\);\s*return;\s*\}\s*clearSave\(\);/);
   assert.match(gameSource, /next\.daily = \{ date: challenge\.date, race: challenge\.races\.player \};/);
   assert.match(panel, /body: JSON\.stringify\(\{ \.\.\.identity, date: game\.daily\.date, race: game\.daily\.race, \.\.\.result, build, replay: stwReplayCode\(game, build\) \}\)/);
   // 카드는 내 종족만 보여 준다: 상대 종족·전략·맵 이름을 화면에 쓰지 않는다.
   assert.doesNotMatch(panel, /STW_AI_PERSONAS|STW_MAPS|races\.enemy|\.persona\b/);
+});
+
+test("스타드래프트 감독 모드: 감독 경기만 지시를 받고, 전략·주력 구성·운영 성향·총공격·수비 지시를 검사한다", () => {
+  const normal = createStardraftGame({ seed: 3, races: { player: "terran", enemy: "zerg" } });
+  assert.equal(stwIssue(normal, "player", { type: "directive", kind: "posture", value: "aggressive" }).ok, false, "일반 경기에서는 지시를 받지 않는다");
+  const game = createStardraftGame({ seed: 3, aiSides: ["player", "enemy"], supervise: true, races: { player: "terran", enemy: "zerg" }, personas: { player: "bio" } });
+  assert.equal(game.supervise, true);
+  assert.equal(game.replay.setup.supervise, true, "다시 보기에도 감독 경기로 남는다");
+  assert.deepEqual(game.sides.player.directives, { posture: "balanced", mix: [], correct: true });
+  assert.equal(stwIssue(game, "enemy", { type: "directive", kind: "attack" }).ok, false, "상대 진영에는 지시할 수 없다");
+  // 전략: 같은 종족만, 바꾼 뒤 STW_SUPERVISE.personaCooldown초 동안은 다시 못 바꾼다.
+  assert.equal(stwIssue(game, "player", { type: "directive", kind: "persona", persona: "hydra" }).ok, false);
+  assert.equal(stwIssue(game, "player", { type: "directive", kind: "persona", persona: "mech" }).ok, true);
+  assert.equal(game.sides.player.persona, "mech");
+  assert.match(stwIssue(game, "player", { type: "directive", kind: "persona", persona: "bio" }).reason, /초 뒤에 다시/);
+  game.time += STW_SUPERVISE.personaCooldown;
+  assert.equal(stwIssue(game, "player", { type: "directive", kind: "persona", persona: "bio" }).ok, true);
+  // 주력 구성: 그 종족이 고를 수 있는 유닛만, 최대 STW_SUPERVISE.mixMax종류, 같은 유닛 두 번은 안 된다.
+  assert.ok(STW_SUPERVISE_UNITS.terran.includes("tank") && !STW_SUPERVISE_UNITS.terran.includes("dropship"));
+  assert.equal(stwIssue(game, "player", { type: "directive", kind: "mix", mix: [{ type: "hydra", weight: 3 }] }).ok, false);
+  assert.equal(stwIssue(game, "player", { type: "directive", kind: "mix", mix: [{ type: "tank", weight: 3 }, { type: "tank", weight: 1 }] }).ok, false);
+  assert.equal(stwIssue(game, "player", { type: "directive", kind: "mix", mix: ["marine", "tank", "goliath", "vulture"].map((type) => ({ type, weight: 1 })) }).ok, false);
+  assert.equal(stwIssue(game, "player", { type: "directive", kind: "mix", mix: [{ type: "tank", weight: 3 }, { type: "goliath", weight: 2 }] }).ok, true);
+  assert.deepEqual(game.sides.player.directives.mix, [{ type: "tank", weight: 3 }, { type: "goliath", weight: 2 }]);
+  // 운영 성향·총공격·수비: 총공격과 수비는 서로를 지운다.
+  assert.equal(stwIssue(game, "player", { type: "directive", kind: "posture", value: "reckless" }).ok, false);
+  assert.equal(stwIssue(game, "player", { type: "directive", kind: "posture", value: "defensive" }).ok, true);
+  stwIssue(game, "player", { type: "directive", kind: "hold", seconds: 40 });
+  assert.equal(game.sides.player.directives.holdUntil, game.time + 40);
+  stwIssue(game, "player", { type: "directive", kind: "attack" });
+  assert.equal(game.sides.player.directives.holdUntil, undefined);
+  assert.equal(game.sides.player.directives.attackAt, game.time);
+  // 지시는 명령이라 다시 보기 기록에 남는다.
+  assert.ok(game.replay.commands.some(([, side, command]) => side === "player" && command.type === "directive" && command.kind === "mix"));
+});
+
+test("스타드래프트 감독 모드: 상대 진영에는 사람과 싸울 때처럼 난이도 보정이 붙는다", () => {
+  // 상대 진영이 가진 것의 값(광물·가스 + 유닛 + 건물): 쉬움은 상대 수입 −25%·생산 속도 −25%라 감독 경기의 상대가 같은 시드의 관전 경기보다 적다.
+  const gathered = (supervise) => {
+    const game = createStardraftGame({ seed: 9, difficulty: "easy", aiSides: ["player", "enemy"], supervise, spectate: !supervise, races: { player: "protoss", enemy: "protoss" }, personas: { player: "dragoon", enemy: "dragoon" } });
+    run(game, 240, stwAiThink);
+    const value = (item) => { const def = item.kind === "unit" ? STW_UNITS[item.type] : STW_BUILDINGS[item.type]; return (def.minerals ?? 0) + (def.gas ?? 0); };
+    return game.sides.enemy.minerals + game.sides.enemy.gas + [...game.units, ...game.buildings].filter((item) => item.side === "enemy").reduce((sum, item) => sum + value(item), 0);
+  };
+  assert.ok(gathered(true) < gathered(false), `감독 ${gathered(true)} · 관전 ${gathered(false)}`);
+});
+
+test("스타드래프트 감독 모드: AI가 주력 구성대로 뽑고 모자란 테크를 올리며, 수비·총공격 지시와 의도 줄을 따른다", () => {
+  const made = (game) => {
+    const seen = new Set();
+    const counts = {};
+    return () => {
+      for (const unit of game.units) if (unit.side === "player" && !seen.has(unit.id)) {
+        seen.add(unit.id);
+        counts[unit.type] = (counts[unit.type] ?? 0) + 1;
+      }
+      return counts;
+    };
+  };
+  // 캐리어 주력 + 드라군 보조: 드라군 운영의 빌드에 없는 스타게이트·플릿 비컨을 올려 캐리어를 뽑는다.
+  const carrier = createStardraftGame({ seed: 77, aiSides: ["player", "enemy"], supervise: true, races: { player: "protoss", enemy: "terran" }, personas: { player: "dragoon", enemy: "bio" } });
+  stwIssue(carrier, "player", { type: "directive", kind: "mix", mix: [{ type: "carrier", weight: 3 }, { type: "dragoon", weight: 2 }] });
+  const carrierCount = made(carrier);
+  let sawStatus = false;
+  while (carrier.status === "playing" && carrier.time < 560) {
+    run(carrier, 1, stwAiThink);
+    carrierCount();
+    if (carrier.sides.player.mixStatus?.some((text) => text.includes("플릿 비컨"))) sawStatus = true;
+  }
+  assert.ok(sawStatus, "못 뽑는 동안 필요한 테크를 보여 준다");
+  assert.ok(carrier.buildings.some((building) => building.side === "player" && building.type === "beacon") || carrier.status === "over", "플릿 비컨을 짓는다");
+  assert.ok((carrierCount().carrier ?? 0) >= 1, `캐리어를 뽑는다: ${JSON.stringify(carrierCount())}`);
+
+  // 탱크 주력 + 골리앗 보조 + 해병 소량: 탱크·골리앗이 나오고, 해병이 구성보다 훨씬 많아지지 않는다.
+  const mech = createStardraftGame({ seed: 77, aiSides: ["player", "enemy"], supervise: true, races: { player: "terran", enemy: "zerg" }, personas: { player: "bio", enemy: "hydra" } });
+  stwIssue(mech, "player", { type: "directive", kind: "mix", mix: [{ type: "tank", weight: 3 }, { type: "goliath", weight: 2 }, { type: "marine", weight: 1 }] });
+  const mechCount = made(mech);
+  let held = 0;
+  let attacked = false;
+  while (mech.status === "playing" && mech.time < 600) {
+    run(mech, 1, stwAiThink);
+    mechCount();
+    // 6분에 40초 수비, 7분 30초에 총공격.
+    const now = Math.round(mech.time);
+    if (now === 360) stwIssue(mech, "player", { type: "directive", kind: "hold", seconds: 40 });
+    if (now > 362 && now < 398) {
+      held += stwArmy(mech, "player").attackers.length;
+      assert.match(mech.sides.player.intent?.text ?? "", /수비/);
+    }
+    if (now === 450) stwIssue(mech, "player", { type: "directive", kind: "attack" });
+    if (now === 453 && stwArmy(mech, "player").attackers.length > 0) attacked = true;
+  }
+  assert.equal(held, 0, "수비 지시 동안은 나가지 않는다");
+  assert.ok(attacked, "총공격 지시에 바로 나간다");
+  const counts = mechCount();
+  assert.ok((counts.tank ?? 0) >= 2 && (counts.goliath ?? 0) >= 2, `탱크·골리앗을 뽑는다: ${JSON.stringify(counts)}`);
 });

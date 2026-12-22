@@ -46,6 +46,8 @@ import {
   stwUnitUnlocked,
   stwWorkerSplit,
   intelSummary,
+  STW_SUPERVISE,
+  STW_SUPERVISE_UNITS,
 } from "./stardraft-engine.js";
 import { stwAiThink } from "./stardraft-ai.js";
 import { stwAiReport, stwBugReport, stwLosingAiSides } from "./stardraft-report.js";
@@ -307,6 +309,24 @@ function writeRecord(record: BattleRecord) {
   }
 }
 
+/** 감독 경기의 승패(일반 전적과 따로 센다). */
+type SuperviseRecord = { wins: number; losses: number };
+function readSuperviseRecord(): SuperviseRecord {
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(STW_STORAGE_KEYS.supervise) ?? "null") as Partial<SuperviseRecord> | null;
+    return { wins: Math.max(0, Math.floor(Number(parsed?.wins) || 0)), losses: Math.max(0, Math.floor(Number(parsed?.losses) || 0)) };
+  } catch {
+    return { wins: 0, losses: 0 };
+  }
+}
+function writeSuperviseRecord(record: SuperviseRecord) {
+  try {
+    window.localStorage.setItem(STW_STORAGE_KEYS.supervise, JSON.stringify(record));
+  } catch {
+    // 저장소를 쓸 수 없으면 이번 화면에서만 센다.
+  }
+}
+
 /** 진행 중인 경기 저장(이어하기). 경기가 끝나거나 새 경기를 시작하면 지운다. */
 const TIPS_KEY = STW_STORAGE_KEYS.tipsSeen;
 
@@ -384,7 +404,7 @@ function readSave(): SavedBattle | null {
 
 function writeSave(state: StwState) {
   // 실험실·AI 대 AI 관전·오늘의 대전 경기는 저장하지 않는다(진짜 경기의 이어하기를 덮어쓰지 않게).
-  if (state.status !== "playing" || state.lab || state.spectate || state.daily) return;
+  if (state.status !== "playing" || state.lab || state.spectate || state.daily || state.supervise) return;
   try {
     const text = stwSerialize(state) as string;
     window.localStorage.setItem(SAVE_KEY, `${text.slice(0, -1)},"savedAt":${Date.now()}}`);
@@ -422,6 +442,7 @@ export function StardraftGame({ onExit }: { onExit: () => void }) {
   const [toast, setToast] = useState<Toast | null>(null);
   const [confirmExit, setConfirmExit] = useState(false);
   const [record, setRecord] = useState<BattleRecord>(() => (typeof window === "undefined" ? { wins: 0, losses: 0, best: {} } : readRecord()));
+  const [superviseRecord, setSuperviseRecord] = useState<SuperviseRecord>(() => (typeof window === "undefined" ? { wins: 0, losses: 0 } : readSuperviseRecord()));
   const [confirmReset, setConfirmReset] = useState(false);
   const [renderer, setRenderer] = useState<"loading" | "ready" | "failed">("loading");
   // 경기 시계는 안내막과 같은 조건으로 돈다: "전장을 준비하고 있습니다"가 떠 있는 동안에는 시간과 AI를 멈춘다.
@@ -555,6 +576,15 @@ export function StardraftGame({ onExit }: { onExit: () => void }) {
       // 무시한다.
     }
     const next = stwCreateScenario({ ...config, difficulty, seed: Math.floor(Math.random() * 2 ** 31) }) as unknown as StwState;
+    enterBattle(next);
+  };
+
+  // 감독 경기: 내 진영도 AI가 운영한다(전략은 무작위로 시작, 경기 중 감독 패널에서 바꾼다). 진행 중이던 내 경기의 저장은 건드리지 않는다.
+  const startSupervise = () => {
+    const enemy = races.enemy === "random" ? RACE_IDS[Math.floor(Math.random() * RACE_IDS.length)] : races.enemy;
+    const player = races.player === "random" ? RACE_IDS[Math.floor(Math.random() * RACE_IDS.length)] : races.player;
+    const map = mapChoice === "random" ? MAP_IDS[Math.floor(Math.random() * MAP_IDS.length)] : mapChoice;
+    const next = createStardraftGame({ difficulty, seed: Math.floor(Math.random() * 2 ** 31), aiSides: ["player", "enemy"], supervise: true, races: { player, enemy }, hiddenEnemyRace: races.enemy === "random", map } as never) as unknown as StwState;
     enterBattle(next);
   };
 
@@ -810,6 +840,14 @@ export function StardraftGame({ onExit }: { onExit: () => void }) {
     // 실험실·AI 대 AI 관전 경기는 전적에 넣지 않는다.
     if (!finished || !game || recordedRef.current || game.lab || game.spectate) return;
     recordedRef.current = true;
+    // 감독 경기는 일반 전적·학습 자료·최근 경기에 넣지 않고 감독전 승패만 따로 센다.
+    if (game.supervise) {
+      const current = readSuperviseRecord();
+      const next = { wins: current.wins + (game.winner === "player" ? 1 : 0), losses: current.losses + (game.winner === "enemy" ? 1 : 0) };
+      writeSuperviseRecord(next);
+      setSuperviseRecord(next);
+      return;
+    }
     // 오늘의 대전은 전적·학습 자료·최근 경기·이어하기 저장과 따로 다룬다: 이기면 순위표에 올리기만 한다.
     if (game.daily) {
       if (game.winner === "player") sendDaily(game);
@@ -933,7 +971,7 @@ export function StardraftGame({ onExit }: { onExit: () => void }) {
     gestureRef.current = null;
     // 끌거나 벌리지 않고 톡 눌렀으면 그 자리로 병력을 보낸다.
     // 관전 경기에서는 지도를 눌러도 병력이 움직이지 않는다(끌기·확대만 된다).
-    if (!gesture || gesture.moved || gesture.pinch || event.type === "pointercancel" || finished || game?.spectate) return;
+    if (!gesture || gesture.moved || gesture.pinch || event.type === "pointercancel" || finished || game?.spectate || game?.supervise) return;
     if (Math.hypot(point.x - gesture.x, point.y - gesture.y) > 10) return;
     const target = stwScreenToMap(viewRef.current, point.x, point.y);
     // 고른 부대가 있으면 그 부대만 옮기고(선택은 그대로 둬 이어서 지휘), 없으면 본대 전체를 옮긴다.
@@ -1073,6 +1111,9 @@ export function StardraftGame({ onExit }: { onExit: () => void }) {
             {(races.player === "random" ? [] : RACE_MENU[races.player].howto).map(([title, body]) => <li key={title}><b>{title}</b><span>{body}</span></li>)}
           </ol>
           <button type="button" className="stw-start" onClick={startBattle}>전투 시작</button>
+          <button type="button" className="stw-secondary stw-supervise-entry" onClick={startSupervise}>
+            감독 모드로 시작<small>AI가 내 진영을 지휘하고, 나는 전략·주력 구성·운영 성향과 공격·수비 지시를 내립니다{superviseRecord.wins + superviseRecord.losses ? ` · 감독전 ${superviseRecord.wins}승 ${superviseRecord.losses}패` : ""}</small>
+          </button>
           <div className="stw-entry-row">
             <button type="button" className="stw-secondary stw-lab-entry" onClick={() => setScreen("lab")}>실험실<small>병력·연구·시각을 정해 교전 시험</small></button>
             <button type="button" className="stw-secondary stw-lab-entry" onClick={openWatch}>AI vs AI<small>AI끼리 처음부터 대결 · 관전</small></button>
@@ -1150,8 +1191,8 @@ export function StardraftGame({ onExit }: { onExit: () => void }) {
       <ThemeFonts theme={theme} />
       <header className="stw-topbar">
         <button type="button" onClick={requestExit} aria-label="전투 나가기">←</button>
-        <div><span className="stw-brand">{game.daily ? `오늘의 대전 · ${STW_DIFFICULTIES[game.difficulty].name}` : replaying ? `다시 보기 · ${STW_DIFFICULTIES[game.difficulty].name}` : spectating ? (game.scoutReact ? "AI vs AI · 정찰 대응" : "AI vs AI") : STW_DIFFICULTIES[game.difficulty].name} · {mapOf(game).id === "plain" ? "" : `${mapOf(game).name} · `}{raceOf(game).name} vs {!game.hiddenEnemyRace || intel?.race ? raceOf(game, "enemy").name : "?"}</span><strong>{stwClock(game.time)}</strong></div>
-        {spectating ? null : <QueueStrip game={game} icons={icons} issue={issue} locked={locked} />}
+        <div><span className="stw-brand">{game.daily ? `오늘의 대전 · ${STW_DIFFICULTIES[game.difficulty].name}` : game.supervise ? `감독 · ${STW_DIFFICULTIES[game.difficulty].name}` : replaying ? `다시 보기 · ${STW_DIFFICULTIES[game.difficulty].name}` : spectating ? (game.scoutReact ? "AI vs AI · 정찰 대응" : "AI vs AI") : STW_DIFFICULTIES[game.difficulty].name} · {mapOf(game).id === "plain" ? "" : `${mapOf(game).name} · `}{raceOf(game).name} vs {!game.hiddenEnemyRace || intel?.race ? raceOf(game, "enemy").name : "?"}</span><strong>{stwClock(game.time)}</strong></div>
+        {spectating || game.supervise ? null : <QueueStrip game={game} icons={icons} issue={issue} locked={locked} />}
       </header>
       {spectating ? (
         <section className="stw-hud stw-hud-watch" aria-label="양쪽 인구">
@@ -1169,10 +1210,12 @@ export function StardraftGame({ onExit }: { onExit: () => void }) {
         <span className="stw-res gas"><i aria-hidden="true" /><b>{Math.floor(side.gas)}</b><em>+{income.gas}</em></span>
         <span className={supply.used >= supply.cap ? "stw-res supply full" : "stw-res supply"}><i aria-hidden="true" /><b>{supply.used}/{supply.cap}</b></span>
         {/* 공격 목표: 전투 중에도 한 번에 바꾸도록 자원 줄에 체크박스로 둔다(병력 탭의 공격 목표와 같은 값). */}
+        {game.supervise ? null : (
         <label className={side.focus === "buildings" ? "stw-focus active" : "stw-focus"} inert={locked || undefined}>
           <input type="checkbox" checked={side.focus === "buildings"} onChange={(event) => issue({ type: "focus", mode: event.target.checked ? "buildings" : "fight" })} />
           <span>건물 강제공격</span>
         </label>
+        )}
         <div className="stw-speed">
           <button type="button" onClick={() => setPaused((value) => !value)} aria-label={paused ? "계속하기" : "일시정지"}>{paused ? "▶" : "Ⅱ"}</button>
         </div>
@@ -1229,6 +1272,13 @@ export function StardraftGame({ onExit }: { onExit: () => void }) {
               <div className={`stw-status-text tone-${watchLog?.tone ?? "intel"}`}><span aria-live="polite">{watchEvent(game, 6 * watchSpeed) ?? (watchLog ? logText(watchLog) : replaying ? "다시 보기 · 지난 경기를 그대로 재생합니다 · 조작할 수 없습니다" : game.scoutReact ? "관전 중 · 정찰 대응 모드 · 조작할 수 없습니다" : "관전 중 · AI끼리 대결합니다 · 조작할 수 없습니다")}</span></div>
             </div>
           </div>
+        ) : game.supervise ? (
+          // 감독 경기: 상태 줄에는 AI의 지금 의도를 보여 준다(정찰·부대 버튼은 없다).
+          <div className="stw-status">
+            <div className="stw-status-row">
+              <div className="stw-status-text stw-supervise-intent tone-intel"><span aria-live="polite">AI · {side.intent?.text ?? "판단을 기다리는 중"}</span></div>
+            </div>
+          </div>
         ) : (
         <div className="stw-status" data-open={statusOpen ? "true" : undefined} inert={locked || undefined}>
           <div className="stw-status-row">
@@ -1266,7 +1316,7 @@ export function StardraftGame({ onExit }: { onExit: () => void }) {
           ) : null}
         </div>
         )}
-        {spectating ? <SpectatorPanel game={game} speed={watchSpeed} onSpeed={pickWatchSpeed} /> : (
+        {spectating ? <SpectatorPanel game={game} speed={watchSpeed} onSpeed={pickWatchSpeed} /> : game.supervise ? <SupervisorPanel game={game} issue={issue} locked={locked} /> : (
         <section className="stw-panel" aria-label="선택 패널" inert={locked || undefined}>
           <nav className="stw-tabs">
             {TABS.map((item) => (
@@ -1781,6 +1831,94 @@ function watchEvent(game: StwState, within = 6) {
     if (event && (!latest || event.at > latest.at)) latest = event;
   }
   return latest?.text ?? null;
+}
+
+const POSTURE_LABEL: Record<"aggressive" | "balanced" | "defensive", [string, string]> = {
+  aggressive: ["공격적", "적게 모여도 나가고, 싸움에서 잘 물러나지 않습니다"],
+  balanced: ["균형", "전략의 기본 출격 규모와 판단을 따릅니다"],
+  defensive: ["수비적", "더 많이 모은 뒤 나가고, 불리하면 일찍 물러납니다"],
+};
+const MIX_WEIGHTS: [1 | 2 | 3, string][] = [[3, "주력"], [2, "보조"], [1, "소량"]];
+
+/**
+ * 감독 패널(감독 경기): 조작 탭 대신 전략·주력 구성·운영 성향과 총공격·수비 지시를 낸다. 유닛을 하나하나 움직이는 조작은 없다.
+ * 지시는 모두 directive 명령이라 경기 기록(연대기)과 다시 보기에 남는다.
+ */
+function SupervisorPanel({ game, issue, locked }: { game: StwState; issue: Issue; locked: boolean }) {
+  const side = game.sides.player;
+  const race = side.race;
+  const directives = side.directives ?? { posture: "balanced", mix: [], correct: true };
+  const personas = (Object.values(STW_AI_PERSONAS) as { id: string; name: string; note: string; race?: string }[]).filter((item) => (item.race ?? "protoss") === race);
+  const current = side.persona ? STW_AI_PERSONAS[side.persona as keyof typeof STW_AI_PERSONAS] : null;
+  const wait = directives.personaAt === undefined ? 0 : Math.max(0, Math.ceil(directives.personaAt + STW_SUPERVISE.personaCooldown - game.time));
+  const units = STW_SUPERVISE_UNITS[race] ?? [];
+  const [draft, setDraft] = useState<{ type: string; weight: 1 | 2 | 3 }[]>(() => directives.mix.map((item) => ({ ...item })));
+  const slots = Array.from({ length: STW_SUPERVISE.mixMax }, (_, index) => draft[index] ?? { type: "", weight: (index === 0 ? 3 : index === 1 ? 2 : 1) as 1 | 2 | 3 });
+  const setSlot = (index: number, patch: Partial<{ type: string; weight: 1 | 2 | 3 }>) => {
+    const next = slots.map((item, at) => (at === index ? { ...item, ...patch } : item));
+    setDraft(next.filter((item) => item.type));
+  };
+  const chosen = slots.filter((item) => item.type);
+  const changed = JSON.stringify(chosen) !== JSON.stringify(directives.mix);
+  const holdLeft = directives.holdUntil !== undefined ? Math.max(0, Math.ceil(directives.holdUntil - game.time)) : 0;
+  const recent = game.log.filter((entry) => entry.side === "player" && /^(감독 지시|AI 보정)/.test(entry.text)).slice(-3).reverse();
+  return (
+    <section className="stw-panel stw-supervise" aria-label="감독 패널" inert={locked || undefined}>
+      <div className="stw-panel-body">
+        <h3 className="stw-section">전략</h3>
+        <label className="stw-supervise-field">
+          <span>{current ? current.name : "정하는 중"}</span>
+          <select aria-label="전략 바꾸기" value={side.persona ?? ""} disabled={wait > 0} onChange={(event) => issue({ type: "directive", kind: "persona", persona: event.target.value }, "전략을 바꿨습니다")}>
+            {personas.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+          </select>
+        </label>
+        <p className="stw-hint">{wait > 0 ? `${wait}초 뒤에 다시 바꿀 수 있습니다. ` : ""}{current?.note ?? ""}</p>
+
+        <h3 className="stw-section">주력 구성</h3>
+        <div className="stw-supervise-mix">
+          {slots.map((item, index) => (
+            <div key={index} className="stw-supervise-slot">
+              <select aria-label={`구성 ${index + 1}번 유닛`} value={item.type} onChange={(event) => setSlot(index, { type: event.target.value })}>
+                <option value="">{index === 0 ? "전략 기본 구성" : "없음"}</option>
+                {units.map((type) => <option key={type} value={type} disabled={slots.some((other, at) => at !== index && other.type === type)}>{STW_UNITS[type as keyof typeof STW_UNITS].name}</option>)}
+              </select>
+              <div className="stw-segment" role="radiogroup" aria-label={`구성 ${index + 1}번 비중`}>
+                {MIX_WEIGHTS.map(([weight, label]) => (
+                  <button key={weight} type="button" role="radio" aria-checked={item.weight === weight} className={item.weight === weight ? "active" : ""} disabled={!item.type} onClick={() => setSlot(index, { weight })}>{label}</button>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+        <button type="button" className="stw-primary" disabled={!changed} onClick={() => issue({ type: "directive", kind: "mix", mix: chosen }, chosen.length ? "주력 구성을 바꿨습니다" : "전략의 기본 구성으로 돌렸습니다")}>
+          {chosen.length ? "이 구성으로 생산" : "전략 기본 구성으로"}
+        </button>
+        {side.mixStatus?.length ? <ul className="stw-supervise-status">{side.mixStatus.map((text) => <li key={text}>{text}</li>)}</ul> : null}
+        <label className="stw-supervise-check">
+          <input type="checkbox" checked={directives.correct !== false} onChange={(event) => issue({ type: "directive", kind: "correct", value: event.target.checked })} />
+          <span>AI 보정 허용 · 구성에 없어도 위급하면 탐지·대공 유닛을 섞고, 기지가 공격받으면 다른 생산 건물도 돌립니다</span>
+        </label>
+
+        <h3 className="stw-section">운영 성향</h3>
+        <div className="stw-segment" role="radiogroup" aria-label="운영 성향">
+          {STW_SUPERVISE.postures.map((id) => {
+            const key = id as keyof typeof POSTURE_LABEL;
+            return <button key={id} type="button" role="radio" aria-checked={directives.posture === id} className={directives.posture === id ? "active" : ""} onClick={() => issue({ type: "directive", kind: "posture", value: key })}>{POSTURE_LABEL[key][0]}</button>;
+          })}
+        </div>
+        <p className="stw-hint">{POSTURE_LABEL[(directives.posture ?? "balanced") as keyof typeof POSTURE_LABEL][1]}</p>
+
+        <h3 className="stw-section">지시</h3>
+        <div className="stw-supervise-orders">
+          <button type="button" className="stw-primary" onClick={() => issue({ type: "directive", kind: "attack" }, "총공격을 지시했습니다")}>지금 총공격</button>
+          <button type="button" className="stw-secondary" onClick={() => issue({ type: "directive", kind: "hold", seconds: STW_SUPERVISE.holdSeconds }, "수비를 지시했습니다")}>
+            {holdLeft ? `수비 중 · ${holdLeft}초` : `후퇴·수비 ${STW_SUPERVISE.holdSeconds}초`}
+          </button>
+        </div>
+        {recent.length ? <ul className="stw-supervise-log">{recent.map((entry) => <li key={entry.id}><time>{stwClock(entry.time)}</time>{entry.text}</li>)}</ul> : null}
+      </div>
+    </section>
+  );
 }
 
 /** 관전 패널: 조작 탭 대신 양쪽 진영의 전략·자원·인구·병력 구성을 나란히 보여 준다(누를 것이 없다). */
