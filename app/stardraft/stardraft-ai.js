@@ -1,6 +1,6 @@
 // 스타드래프트 AI. 플레이어와 같은 stwCommand만 쓴다.
 // 성향마다 빌드 순서와 출격 규모가 다르다. 프로토스·테란·저그가 같은 틀을 쓴다.
-import { STW_AI_PERSONAS, STW_BUILDINGS, STW_DEFENSE_REACH, STW_DIFFICULTIES, STW_PRODUCER_UNITS, STW_PRODUCERS, STW_RACES, STW_RESEARCH, STW_SPELLS, STW_UNITS } from "./stardraft-data.js";
+import { STW_AI_PERSONAS, STW_BUILDINGS, STW_DEFENSE_REACH, STW_DIFFICULTIES, STW_ECONOMY, STW_PRODUCER_UNITS, STW_PRODUCERS, STW_RACES, STW_RESEARCH, STW_SPELLS, STW_UNITS } from "./stardraft-data.js";
 import { withKoreanObject } from "../korean-particles.js";
 import { STW_SCOUT_COUNTERS } from "./stardraft-counters.js";
 import { stwIntelTag, stwLearnSwitch } from "./stardraft-learn.js";
@@ -527,6 +527,24 @@ function techStep(state, side, type) {
   return def.requiresResearch ? researchStep(state, side, def.requiresResearch) : null;
 }
 
+/**
+ * 가스가 넘치고 광물이 모자라면 가스 일꾼을 줄인다(가스 건물 하나 몫, 아주 많이 쌓이면 0). 가스가 모자라지면 다시 채운다.
+ * 리포트 경기(저그 뮤탈 저글링 대 프로토스): 본진 하나 일꾼 22기에 가스 건물 둘을 꽉 채워 광물은 0~70인데 가스만 700 쌓였다.
+ */
+function balanceGas(state, side) {
+  const record = state.sides[side];
+  if (record.gas >= GAS_FLOOD * 2 && record.minerals < GAS_FLOOD_MINERALS) record.gasWorkers = 0;
+  else if (record.gas >= GAS_FLOOD && record.minerals < GAS_FLOOD_MINERALS) record.gasWorkers = Math.min(record.gasWorkers ?? Infinity, STW_ECONOMY.probesPerGas);
+  else if (record.gas < GAS_REFILL) delete record.gasWorkers;
+}
+/** 가스가 이만큼 쌓이고 광물이 GAS_FLOOD_MINERALS보다 적으면 가스 일꾼을 줄이고, GAS_REFILL 아래로 내려가면 다시 채운다. */
+const GAS_FLOOD = 400;
+const GAS_FLOOD_MINERALS = 150;
+const GAS_REFILL = 200;
+
+/** 프로토스를 상대로도 앞마당을 서두르는 저그 운영. */
+const FAST_NATURAL_VS_PROTOSS = new Set(["hive"]);
+
 /** 주력 구성의 테크 값을 모으느라 생산을 멈추려면 있어야 하는 전투 유닛 인구. */
 const MIX_GUARD_SUPPLY = 8;
 
@@ -786,7 +804,13 @@ function aiThink(state, side) {
   // 앞마당이 6분 50초에 서고 드론이 8분까지 22기(해처리 하나의 상한)에 묶였다. 2분 6초에 앞마당을 지으면 5분에 드론 35기다.
   // 저그 여덟 운영 × 테란 넷 × 4판(어려움): 10승 → 60승(히드라 1 → 9, 럴커 0 → 13, 뮤탈 4 → 11, 울트라 2 → 9, 하이브 0 → 5,
   // 빠른 저글링 1 → 5, 혼합 폭탄 드랍 0 → 6, 저글링 물량 2 → 2).
-  const fastNatural = race.id === "zerg" && state.sides[stwOpponent(side)].race === "terran" && state.time < 300;
+  balanceGas(state, side);
+  // 프로토스를 상대로는 두 표본(저그 운영 × 프로토스 넷 × 4판, 그리고 28판 표본의 프로토스 14판)에서 모두 나아진 운영만:
+  // 하이브 0 → 5, 1 → 7. 럴커(0 → 3, 0 → 5)는 이기는 판은 늘지만 레어가 6분, 첫 럴커가 9분으로 밀려 "레어·럴커를 서두른다"는
+  // 성향이 사라지므로 넣지 않는다. 뮤탈(3 → 5, 2 → 1)과 저글링 폭탄 드랍(7 → 12, 8 → 6)은 엇갈렸고,
+  // 히드라 9 → 5, 울트라 10 → 3, 혼합 폭탄 드랍 8 → 3, 빠른 저글링 3 → 0, 히드라 폭탄 드랍 8 → 5는 질럿 러시에 무너져 빌드 순서대로 둔다.
+  const foeRace = state.sides[stwOpponent(side)].race;
+  const fastNatural = race.id === "zerg" && (foeRace === "terran" || (foeRace === "protoss" && FAST_NATURAL_VS_PROTOSS.has(persona))) && state.time < 300;
   const expandOrder = ((supervised && record.directives?.expandAt !== undefined) || fastNatural) && !stwNexus(state, side, "natural");
   // 주력 구성: 가장 모자란 구성 유닛을 광물이 모자라 못 사면 그 값을 먼저 모은다(빌드 순서의 건물·연구도 기다린다).
   // 캐리어 주력이 플릿 비컨을 갖추고도 광물이 파일런·캐논으로 나가 3분 넘게 한 기도 못 나왔다.

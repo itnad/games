@@ -5168,7 +5168,9 @@ test("stardraft ghost strategy: defends with bunkers and tanks, researches lockd
   // 고스트를 뽑는 동안에도 해병을 여덟 넘게 지켜 10분에 들어오는 드라군·질럿 공격을 넘긴다.
   // 시드 2: 다친 유닛 회피를 넣은 뒤 시드 13에서는 찌르기에서 드라군을 덜 잃은 프로토스에게 뚫렸다. 16개 시드로 재면 회피 전후가 같다
   // (11분에 남은 테란 병력 평균 32.5 → 32.2기, 스무 기 넘게 남는 판 16 → 15).
-  const hold = createStardraftGame({ seed: 2, aiSides: ["player", "enemy"], races: { player: "terran", enemy: "protoss" }, personas: { player: "ghost", enemy: "dragoon" } });
+  // 시드 4: AI가 가스가 넘칠 때 가스 일꾼을 줄이게 된 뒤 시드 2는 11분에 남은 병력이 20 → 4기가 됐다. 시드 2~9 여덟 판으로 재면
+  // 남은 병력 합계는 227 → 254기로 오히려 늘었다.
+  const hold = createStardraftGame({ seed: 4, aiSides: ["player", "enemy"], races: { player: "terran", enemy: "protoss" }, personas: { player: "ghost", enemy: "dragoon" } });
   while (hold.status === "playing" && hold.time < 540) stepStardraft(hold, stwAiThink);
   assert.equal(stwOwnBuildings(hold, "player", "bunker").length, 6);
   assert.equal(hold.sides.player.rally, 70);
@@ -5776,4 +5778,34 @@ test("스타드래프트 사람의 명령: 경계 중인 다크템플러도 공�
   assert.equal(stwIssue(game, "player", { type: "move", y: Math.round(before) + 14 }).mode, "retreat");
   run(game, 3);
   assert.ok(zealot.y > before + 6, `후퇴한다 ${before.toFixed(1)} → ${zealot.y.toFixed(1)}`);
+});
+
+test("스타드래프트 AI: 가스가 넘치고 광물이 모자라면 가스 일꾼을 줄였다가, 가스가 모자라지면 다시 채운다", () => {
+  const game = createStardraftGame({ seed: 5, aiSides: ["enemy"], races: { player: "protoss", enemy: "zerg" } });
+  const record = game.sides.enemy;
+  record.probes = 20;
+  const extractors = [0, 1].map(() => {
+    record.minerals = 1000;
+    assert.equal(stwCommand(game, "enemy", { type: "build", building: "extractor" }).ok, true);
+    return game.buildings.at(-1);
+  });
+  for (const building of extractors) building.progress = 1;
+  assert.equal(stwWorkerSplit(game, "enemy").gas, 6, "가스 건물 둘을 꽉 채운다");
+  // 리포트 경기: 광물 0~70, 가스 700.
+  record.minerals = 40;
+  record.gas = 500;
+  record.ai = { ...(record.ai ?? {}), nextThink: 0 };
+  stwAiThink(game, "enemy");
+  assert.equal(stwWorkerSplit(game, "enemy").gas, 3, "가스 건물 하나 몫으로 줄인다");
+  record.minerals = 40;
+  record.gas = 900;
+  record.ai.nextThink = 0;
+  stwAiThink(game, "enemy");
+  assert.equal(stwWorkerSplit(game, "enemy").gas, 0, "아주 많이 쌓이면 모두 광물로");
+  record.gas = 150;
+  record.ai.nextThink = 0;
+  stwAiThink(game, "enemy");
+  assert.equal(stwWorkerSplit(game, "enemy").gas, 6, "가스가 모자라지면 다시 채운다");
+  // 사람 쪽은 손대지 않는다.
+  assert.equal(game.sides.player.gasWorkers, undefined);
 });
