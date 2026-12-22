@@ -173,6 +173,12 @@ export type StwSideState = {
   squads?: Partial<Record<string, { y: number; guard?: boolean; spots?: { x: number; y: number }[] }>>;
   /** 공격 목표: 교전 우선(기본) 또는 건물 우선. */
   focus?: StwFocus;
+  /** 감독 지시(감독 경기의 내 진영만). */
+  directives?: StwDirectives;
+  /** AI 의도 줄: 지금 무엇을 하려는지(감독 경기의 내 진영만). */
+  intent?: { text: string; at: number };
+  /** 주력 구성 가운데 아직 못 뽑는 유닛의 테크 진행(감독 경기). */
+  mixStatus?: string[] | null;
   persona: "rush" | "dragoon" | "templar" | "dark" | "robo" | "bio" | "mech" | "tankbio" | "vulture" | "ling" | "hydra" | "pool" | "ultra" | null;
   /** 최상급 AI가 밟는 따라 하기 계획(stardraft-learn.js의 stwLearnPlan). */
   plan?: { id: string; race: StwRaceId; base: string; tag: string; order: unknown[]; waves: number[] };
@@ -245,6 +251,8 @@ export type StwState = {
   /** AI가 맡은 진영. */
   aiSides: ("player" | "enemy")[];
   spectate?: boolean;
+  /** 감독 경기: 내 진영도 AI가 운영하고, 사람은 전략·주력 구성·운영 성향과 개략적인 지시만 내린다. */
+  supervise?: boolean;
   /** 오늘의 대전 경기(그 날짜와 내 종족). 화면 전용 표시: 이어하기 저장·전적·최근 경기에 넣지 않고, 이기면 순위표에 올린다. */
   daily?: { date: string; race: StwRaceId };
   /** 다시 보기로 재생 중인 지난 경기(화면 전용 표시. 엔진 규칙에는 쓰지 않는다). sameBuild: 기록할 때와 같은 게임 판인지. */
@@ -281,6 +289,12 @@ export type StwCommand =
   | { type: "line"; buildingId: number; unit: StwArmyType | null }
   | { type: "lineAll"; unit: StwArmyType | null; producer?: StwProducerType }
   | { type: "merge" }
+  | { type: "directive"; kind: "persona"; persona: string }
+  | { type: "directive"; kind: "mix"; mix: StwMixItem[] }
+  | { type: "directive"; kind: "posture"; value: StwPosture }
+  | { type: "directive"; kind: "attack" }
+  | { type: "directive"; kind: "hold"; seconds?: number }
+  | { type: "directive"; kind: "correct"; value: boolean }
   | { type: "darkMerge" }
   | { type: "drop"; mission?: StwDropMission; target?: StwDropTarget; repeat?: boolean; sync?: boolean }
   | { type: "dropPlan"; mission?: StwDropMission; target?: StwDropTarget; repeat?: boolean; sync?: boolean }
@@ -308,3 +322,10 @@ export type StwCommand =
 
 export type StwView = { width: number; height: number; scale: number; zoom: number; cx: number; cy: number; ox: number; oy: number };
 export type StwUi = { clock: number; timeScale: number; rally: StwRallyId | number; selected?: string[] };
+
+/** 감독 경기의 운영 성향. */
+export type StwPosture = "aggressive" | "balanced" | "defensive";
+/** 주력 구성 한 줄: 유닛과 비중(3 주력 · 2 보조 · 1 소량). */
+export type StwMixItem = { type: string; weight: 1 | 2 | 3 };
+/** 감독 지시. personaAt: 마지막으로 전략을 바꾼 시각, attackAt: 총공격 지시 시각, holdUntil: 수비를 마칠 시각. */
+export type StwDirectives = { posture: StwPosture; mix: StwMixItem[]; correct: boolean; personaAt?: number; personaFrom?: string | null; attackAt?: number; holdUntil?: number };

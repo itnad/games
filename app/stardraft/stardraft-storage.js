@@ -9,6 +9,8 @@ export const STW_STORAGE_KEYS = {
   learning: "paperoid-stardraft-learning",
   record: "paperoid-stardraft-record",
   save: "paperoid-stardraft-save",
+  // 감독 경기의 승패(일반 전적과 따로 센다).
+  supervise: "paperoid-stardraft-supervise-record",
   theme: "paperoid-stardraft-theme-v2",
   tipsSeen: "paperoid-stardraft-tips-seen",
 };
