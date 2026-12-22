@@ -1368,6 +1368,7 @@ function runCommand(state, side, command) {
           if (!STW_UNITS[unit.type].transport) unit.group = "attack";
           unit.passing = true;
         }
+        obeyOrder(state, side, members);
         if (side === "player") pushLog(state, side, `${names} 부대 ${members.length}기가 출격합니다!`, "order");
         return { ok: true, mode: "attack" };
       }
@@ -1396,6 +1397,8 @@ function runCommand(state, side, command) {
         // 따로 옮기는 부대는 길을 막는 아군을 비키게 하며 지나간다.
         unit.passing = true;
       }
+      obeyOrder(state, side, members);
+      pullBack(state, side, members, y);
       if (side === "player") pushLog(state, side, `${names} 부대 ${members.length}기가 ${withKoreanDirection(stwRallyName(y, state))} 갑니다.`, "order");
       return { ok: true, mode: "squad", y };
     }
@@ -1615,6 +1618,7 @@ function runCommand(state, side, command) {
       if (front !== null && y > front + 2 && (army.attack.length || units.some((unit) => (side === "player" ? unit.y : STW_LANE_LENGTH - unit.y) < y - 2))) {
         // 뒤쪽: 전군 후퇴.
         for (const unit of army.attack) unit.group = "rally";
+        pullBack(state, side, [...army.attack, ...army.rally].filter((unit) => unit.squad === undefined), y);
         // 따로 둔 부대는 이 후퇴를 따르지 않으므로 세지 않는다(예전에는 숫자에 섞여 "전군"이 실제보다 많았다).
         const moving = [...army.attack, ...army.rally].filter((unit) => unit.squad === undefined).length;
         if (side === "player") pushLog(state, side, `${merged ? "따로 둔 부대까지 합쳐 " : ""}전군 ${moving}기가 ${withKoreanDirection(name)} 물러납니다.`, "order");
@@ -1624,6 +1628,7 @@ function runCommand(state, side, command) {
       record.autoWaveHold = false;
       // 공격 중이던 병력도 적 본진까지 가지 않고 누른 자리에 머문다(지도 탭은 한 가지 뜻).
       for (const unit of army.attack) if (unit.squad === undefined) unit.group = "rally";
+      obeyOrder(state, side, units);
       if (side === "player") pushLog(state, side, `${merged ? "따로 둔 부대까지 합쳐 " : ""}${units.length ? `병력이 ${withKoreanDirection(name)} 싸우며 전진합니다.` : `집결지를 ${withKoreanDirection(name)} 옮깁니다.`}`, "order");
       return { ok: true, mode: "advance", y, merged };
     }
@@ -1644,6 +1649,7 @@ function runCommand(state, side, command) {
         for (const unit of army.rally) if (!stwIsGuard(unit.squad)) delete unit.squad;
       }
       for (const unit of going) unit.group = "attack";
+      obeyOrder(state, side, going);
       record.autoWaveHold = false;
       if (side === "player") pushLog(state, side, `대기 병력 ${going.length}기가 출격합니다!`, "order");
       return { ok: true };
@@ -1652,6 +1658,7 @@ function runCommand(state, side, command) {
       const army = stwArmy(state, side);
       if (!army.attack.length) return fail("공격 중인 병력이 없습니다");
       for (const unit of army.attack) unit.group = "rally";
+      pullBack(state, side, army.attack, record.rally);
       if (side === "player") pushLog(state, side, `공격 병력 ${army.attack.length}기를 집결지로 물립니다.`, "order");
       holdAutoWave(state, side);
       return { ok: true };
@@ -1662,6 +1669,7 @@ function runCommand(state, side, command) {
       const army = stwArmy(state, side);
       record.rally = point.id;
       for (const unit of army.attack) unit.group = "rally";
+      pullBack(state, side, [...army.attack, ...army.rally].filter((unit) => unit.squad === undefined), point.id);
       if (side === "player") {
         const total = army.attack.length + army.rally.length;
         const stance = point.id === "main" || point.id === "natural" ? "수비합니다" : "대기합니다";
@@ -2429,6 +2437,36 @@ function selfCloaked(state, unit) {
 
 /** 비킨 뒤 탐지 안으로 다시 들어가지 않는 시간(초). 그동안 탐지 밖의 적만 치고, 탐지 안으로 들어가는 걸음은 무른다. */
 const CLOAK_WARY = 10;
+
+/**
+ * 사람이 직접 내린 명령(출격·지도 탭·부대 이동)은 은폐 유닛의 비킴·경계를 푼다: 탐지에 맞고 비킨 뒤 15초 동안 탐지 안으로 들어가지 않던
+ * 다크템플러가 공격 명령을 세 번 받고도 12초 동안 제자리에 서 있었다(리포트 경기 9:16~9:28). AI 지휘에는 쓰지 않는다.
+ */
+function obeyOrder(state, side, units) {
+  if (state.aiSides.includes(side)) return;
+  for (const unit of units) {
+    unit.waryUntil = 0;
+    unit.evadeUntil = 0;
+    unit.evadeTo = undefined;
+  }
+}
+
+/**
+ * 물러나라는 지시: 새 집결지(y)보다 적진 쪽으로 4칸 넘게 나가 있는 유닛은 교전을 끊고 돌아온다.
+ * 예전에는 집결지에서 14칸(RALLY_LEASH + 2)보다 가까운 유닛은 후퇴로 치지 않아, 근접 교전 중이던 질럿 하나가 후퇴 지시를 받고도
+ * 3초 넘게 그 자리에서 싸웠다(리포트 경기 6:08~6:11: 새 집결지에서 꼭 14칸). 사람이 내린 지시에만 쓴다.
+ */
+function pullBack(state, side, units, y) {
+  // AI 지휘는 예전대로 둔다(AI의 후퇴·집결 판단과 그 균형이 이 규칙 없이 맞춰져 있다).
+  if (state.aiSides.includes(side)) return;
+  const slotY = stwRallyY(side, y, state);
+  for (const unit of units) {
+    if ((unit.y - slotY) * stwForward(side) <= 4) continue;
+    unit.retreating = true;
+    unit.targetId = null;
+    delete unit.fresh;
+  }
+}
 
 /** 탐지에 맞고 비킨 지 얼마 안 된 은폐 유닛. */
 function wary(state, unit) {

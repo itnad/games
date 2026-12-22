@@ -742,7 +742,7 @@ test("stardraft AI holds a four-gate zealot rush behind its defenses", () => {
   // 예전에는 바이오닉 AI가 6분 30초 안에 무너졌다.
   const state = createStardraftGame({ seed: 1, aiSides: ["enemy"], races: { player: "protoss", enemy: "terran" }, personas: { enemy: "bio" } });
   runZealotRush(state, 420);
-  assert.equal(state.status, "playing", "6분 30초까지 버틴다");
+  assert.equal(state.status, "playing", "6분까지 버틴다");
   assert.ok(state.sides.enemy.stats.kills >= 16, `질럿을 잡는다 ${state.sides.enemy.stats.kills}`);
   const bunkers = stwOwnBuildings(state, "enemy", "bunker");
   assert.ok(bunkers.length, "벙커가 있다");
@@ -1311,9 +1311,10 @@ test("stardraft AI from a reported loss: no early second gas or double pylon, su
   let pylonsAt75 = null;
   let secondGasProbes = null;
   // 지도 탭이 "누른 곳까지 가서 머물기"로 바뀐 뒤로는 사람의 31~35 탭이 적 앞마당에 머물러 압박이 세졌다(7분 직전 AI 패배).
-  // 원래 경기는 5분 30초 패배였으므로 6분 30초까지 버티는지를 본다.
+  // 원래 경기는 5분 30초 패배였으므로 6분 30초까지 버티는지를 봤다. 사람의 후퇴 지시가 근접 교전을 끊게 된 뒤로는(새 집결지에서
+  // 14칸 안에서 붙어 있던 질럿도 물러난다) 사람의 질럿이 덜 녹아 6분 22초에 무너지므로 6분까지 버티는지를 본다.
   const state = stwReplay(code, {
-    until: 390,
+    until: 360,
     onTick: (current) => {
       if (pylonsAt75 === null && current.time >= 75) pylonsAt75 = stwOwnBuildings(current, "enemy", "pylon").length;
       if (secondGasProbes === null && stwOwnBuildings(current, "enemy", "assimilator").length >= 2) secondGasProbes = current.sides.enemy.probes;
@@ -1321,7 +1322,7 @@ test("stardraft AI from a reported loss: no early second gas or double pylon, su
   });
   assert.equal(pylonsAt75, 1, "1분 15초에 파일런은 하나");
   assert.ok(secondGasProbes === null || secondGasProbes >= 18, `둘째 가스는 일꾼 18기 뒤 (${secondGasProbes})`);
-  assert.equal(state.status, "playing", "6분 30초까지 버틴다");
+  assert.equal(state.status, "playing", "6분까지 버틴다");
 });
 
 test("stardraft new units join the attack group while the player is fighting, otherwise go to the rally point", () => {
@@ -5739,4 +5740,40 @@ test("스타드래프트 AI: 저그는 테란을 상대로 앞마당을 3분 안
   }
   // 프로토스 상대 히드라 운영은 빌드 순서의 5분 확장을 그대로 따른다.
   assert.equal(naturalAt("protoss", "hydra"), null);
+});
+
+test("스타드래프트 사람의 명령: 경계 중인 다크템플러도 공격 지시를 따르고, 후퇴 지시에는 근접 교전 중인 유닛도 끊고 돌아온다", () => {
+  // 다크템플러: 탐지에 맞고 비킨 뒤 경계(15초) 동안은 스스로 탐지 안으로 들어가지 않는다. 사람이 공격을 지시하면 따른다.
+  const reach = (order) => {
+    const game = quiet();
+    const dark = stwSpawnUnitAt(game, "player", "dark", 20, 60, "rally");
+    dark.hp = dark.maxHp = 9999;
+    // 움직이지 않는 탐지(스캔, 반경 9): 다크템플러(y 60)는 그 밖에 있다.
+    game.scans = [{ id: game.nextId++, side: "enemy", x: 20, y: 50, radius: 9, ttl: 99 }];
+    const ling = stwSpawnUnitAt(game, "enemy", "zergling", 20, 47, "rally");
+    ling.hp = ling.maxHp = 9999;
+    dark.waryUntil = game.time + 15;
+    if (order) assert.equal(stwIssue(game, "player", { type: "squadMove", units: ["dark"], y: 10 }).ok, true);
+    else dark.group = "attack";
+    for (let step = 0; step < 60; step += 1) {
+      Object.assign(ling, { x: 20, y: 47 });
+      stepStardraft(game);
+    }
+    return dark.y;
+  };
+  assert.ok(reach(false) > 55, `지시가 없으면 탐지 밖에서 기다린다 ${reach(false).toFixed(1)}`);
+  assert.ok(reach(true) < 50, `공격 지시를 받으면 탐지 안으로 들어간다 ${reach(true).toFixed(1)}`);
+
+  // 질럿: 새 집결지에서 꼭 14칸 앞에서 저글링과 붙어 있어도 후퇴 지시에 교전을 끊고 돌아온다(예전에는 그 자리에서 계속 싸웠다).
+  const game = quiet();
+  game.sides.player.rally = 40;
+  const zealot = stwSpawnUnitAt(game, "player", "zealot", 20, 40, "rally");
+  const ling = stwSpawnUnitAt(game, "enemy", "zergling", 20, 38.5, "rally");
+  zealot.hp = zealot.maxHp = ling.hp = ling.maxHp = 9999;
+  run(game, 2);
+  assert.equal(zealot.targetId, ling.id, "붙어 싸운다");
+  const before = zealot.y;
+  assert.equal(stwIssue(game, "player", { type: "move", y: Math.round(before) + 14 }).mode, "retreat");
+  run(game, 3);
+  assert.ok(zealot.y > before + 6, `후퇴한다 ${before.toFixed(1)} → ${zealot.y.toFixed(1)}`);
 });
