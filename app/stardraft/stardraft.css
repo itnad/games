@@ -639,3 +639,15 @@
 .stw-supervise-intent span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .stw-supervise .stw-segment { grid-template-columns:repeat(3,minmax(0,1fr)); }
 .stw-supervise-slot .stw-segment { min-width:150px; }
+.stw-supervise .stw-tabs { flex:0 0 auto; }
+.stw-supervise-timeline { margin:0; padding:0; list-style:none; display:flex; flex-direction:column; gap:6px; }
+.stw-supervise-timeline li { display:grid; grid-template-columns:auto minmax(0,1fr); column-gap:8px; font-size:13px; line-height:1.4; }
+.stw-supervise-timeline time { grid-row:span 2; color:var(--stw-muted); font-variant-numeric:tabular-nums; }
+.stw-supervise-timeline span { color:var(--stw-muted); font-size:12px; }
+.stw-supervise-intel { margin:0; display:grid; grid-template-columns:auto minmax(0,1fr); gap:4px 10px; font-size:13px; line-height:1.4; }
+.stw-supervise-intel dt { color:var(--stw-muted); }
+.stw-supervise-intel dd { margin:0; }
+.stw-result-supervise { margin:10px 0; text-align:left; }
+.stw-result-supervise h3 { margin:0 0 6px; font-size:14px; }
+.stw-supervise .stw-tabs { grid-template-columns:repeat(3,minmax(0,1fr)); }
+.stw-supervise .stw-segment.stw-supervise-two { grid-template-columns:repeat(2,minmax(0,1fr)); }

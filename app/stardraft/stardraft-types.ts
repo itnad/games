@@ -177,6 +177,8 @@ export type StwSideState = {
   directives?: StwDirectives;
   /** AI 의도 줄: 지금 무엇을 하려는지(감독 경기의 내 진영만). */
   intent?: { text: string; at: number };
+  /** 감독 지시 기록. */
+  directiveLog?: StwDirectiveNote[];
   /** 주력 구성 가운데 아직 못 뽑는 유닛의 테크 진행(감독 경기). */
   mixStatus?: string[] | null;
   persona: "rush" | "dragoon" | "templar" | "dark" | "robo" | "bio" | "mech" | "tankbio" | "vulture" | "ling" | "hydra" | "pool" | "ultra" | null;
@@ -295,6 +297,11 @@ export type StwCommand =
   | { type: "directive"; kind: "attack" }
   | { type: "directive"; kind: "hold"; seconds?: number }
   | { type: "directive"; kind: "correct"; value: boolean }
+  | { type: "directive"; kind: "economy"; value: "tech" | "balanced" | "army" }
+  | { type: "directive"; kind: "expand" }
+  | { type: "directive"; kind: "rally"; value: "main" | "natural" | "forward" }
+  | { type: "directive"; kind: "target"; value: "fight" | "buildings" }
+  | { type: "directive"; kind: "scout"; target: "main" | "resources" }
   | { type: "darkMerge" }
   | { type: "drop"; mission?: StwDropMission; target?: StwDropTarget; repeat?: boolean; sync?: boolean }
   | { type: "dropPlan"; mission?: StwDropMission; target?: StwDropTarget; repeat?: boolean; sync?: boolean }
@@ -328,4 +335,10 @@ export type StwPosture = "aggressive" | "balanced" | "defensive";
 /** 주력 구성 한 줄: 유닛과 비중(3 주력 · 2 보조 · 1 소량). */
 export type StwMixItem = { type: string; weight: 1 | 2 | 3 };
 /** 감독 지시. personaAt: 마지막으로 전략을 바꾼 시각, attackAt: 총공격 지시 시각, holdUntil: 수비를 마칠 시각. */
-export type StwDirectives = { posture: StwPosture; mix: StwMixItem[]; correct: boolean; personaAt?: number; personaFrom?: string | null; attackAt?: number; holdUntil?: number };
+export type StwDirectives = {
+  posture: StwPosture; mix: StwMixItem[]; correct: boolean; personaAt?: number; personaFrom?: string | null; attackAt?: number; holdUntil?: number;
+  /** 경제 우선순위, 확장 서둘러 지시 시각, 집결 위치, 공격 목표. */
+  economy?: "tech" | "balanced" | "army"; expandAt?: number; rally?: "main" | "natural" | "forward"; target?: "fight" | "buildings";
+};
+/** 지시 기록 한 줄: 시각·지시·그때 양쪽 병력 가치(일꾼 제외). */
+export type StwDirectiveNote = { t: number; text: string; own: number; foe: number };

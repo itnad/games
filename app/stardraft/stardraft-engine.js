@@ -419,8 +419,27 @@ export const STW_SUPERVISE_UNITS = {
   zerg: ["zergling", "hydra", "lurker", "mutalisk", "scourge", "guardian", "devourer", "queen", "defiler", "ultra"],
 };
 /** 감독 지시: 전략을 다시 바꿀 수 있기까지의 시간(초), 주력 구성의 최대 종류 수, 후퇴·수비 지시의 기본 시간(초). */
-export const STW_SUPERVISE = { personaCooldown: 60, mixMax: 3, holdSeconds: 60, postures: ["aggressive", "balanced", "defensive"] };
+export const STW_SUPERVISE = {
+  personaCooldown: 60, mixMax: 3, holdSeconds: 60,
+  postures: ["aggressive", "balanced", "defensive"],
+  economies: ["tech", "balanced", "army"],
+  rallies: ["main", "natural", "forward"],
+  targets: ["fight", "buildings"],
+  /** 지시 기록의 최대 길이. */
+  logMax: 40,
+};
 const POSTURE_NAME = { aggressive: "공격적", balanced: "균형", defensive: "수비적" };
+const ECONOMY_NAME = { tech: "테크 우선", balanced: "균형", army: "병력 우선" };
+const SUPERVISE_RALLY_NAME = { main: "본진", natural: "앞마당", forward: "중앙 전진" };
+const TARGET_NAME = { fight: "교전 우선", buildings: "건물 우선" };
+
+/** 지시 기록: 지시마다 시각과 그때 양쪽 병력 가치(일꾼 제외)를 남긴다. 결과 화면과 정보 탭이 그 뒤의 변화를 함께 보여 준다. */
+function noteDirective(state, side, record, text) {
+  const value = (who) => Math.round(state.units.filter((unit) => unit.side === who && !isWorker(unit) && unit.group !== "scout" && unit.hp > 0).reduce((sum, unit) => sum + armyValueOf(unit), 0));
+  record.directiveLog ??= [];
+  record.directiveLog.push({ t: Math.round(state.time), text, own: value(side), foe: value(stwOpponent(side)) });
+  if (record.directiveLog.length > STW_SUPERVISE.logMax) record.directiveLog.splice(0, record.directiveLog.length - STW_SUPERVISE.logMax);
+}
 const MIX_WEIGHT_NAME = { 3: "주력", 2: "보조", 1: "소량" };
 
 /**
@@ -434,6 +453,12 @@ const MIX_WEIGHT_NAME = { 3: "주력", 2: "보조", 1: "소량" };
  */
 function applyDirective(state, side, record, command) {
   if (!state.supervise || side !== "player") return fail("감독 경기에서만 쓸 수 있습니다");
+  const result = runDirective(state, side, record, command);
+  if (result.ok && result.note) noteDirective(state, side, record, result.note);
+  return result.ok ? { ok: true } : result;
+}
+
+function runDirective(state, side, record, command) {
   const directives = (record.directives ??= { posture: "balanced", mix: [], correct: true });
   switch (command.kind) {
     case "persona": {
@@ -447,7 +472,7 @@ function applyDirective(state, side, record, command) {
       record.persona = persona.id;
       delete record.plan;
       pushLog(state, side, `감독 지시: 전략을 ${withKoreanDirection(persona.name)} 바꿉니다. 지은 건물과 끝낸 연구는 그대로 씁니다.`, "order");
-      return { ok: true };
+      return { ok: true, note: `전략 · ${persona.name}` };
     }
     case "mix": {
       const list = Array.isArray(command.mix) ? command.mix : [];
@@ -465,31 +490,61 @@ function applyDirective(state, side, record, command) {
       pushLog(state, side, mix.length
         ? `감독 지시: 주력 구성 바꿈 · ${mix.map((item) => `${MIX_WEIGHT_NAME[item.weight]} ${STW_UNITS[item.type].name}`).join(" · ")}`
         : "감독 지시: 주력 구성을 전략의 기본 구성으로 돌립니다.", "order");
-      return { ok: true };
+      return { ok: true, note: mix.length ? `구성 · ${mix.map((item) => `${MIX_WEIGHT_NAME[item.weight]} ${STW_UNITS[item.type].name}`).join(" · ")}` : "구성 · 전략 기본" };
     }
     case "posture": {
       if (!STW_SUPERVISE.postures.includes(command.value)) return fail("알 수 없는 운영 성향입니다");
       directives.posture = command.value;
       pushLog(state, side, `감독 지시: 운영 성향을 ${withKoreanDirection(POSTURE_NAME[command.value])} 합니다.`, "order");
-      return { ok: true };
+      return { ok: true, note: `운영 성향 · ${POSTURE_NAME[command.value]}` };
     }
     case "attack": {
       directives.attackAt = state.time;
       delete directives.holdUntil;
       pushLog(state, side, "감독 지시: 지금 총공격합니다.", "order");
-      return { ok: true };
+      return { ok: true, note: "총공격" };
     }
     case "hold": {
       const seconds = Number.isFinite(command.seconds) && command.seconds > 0 ? Math.min(300, command.seconds) : STW_SUPERVISE.holdSeconds;
       directives.holdUntil = state.time + seconds;
       delete directives.attackAt;
       pushLog(state, side, `감독 지시: 병력을 불러들여 ${Math.round(seconds)}초 동안 수비합니다.`, "order");
-      return { ok: true };
+      return { ok: true, note: `후퇴·수비 ${Math.round(seconds)}초` };
     }
     case "correct": {
       directives.correct = Boolean(command.value);
       pushLog(state, side, directives.correct ? "감독 지시: 위급하면 AI가 탐지·대공 유닛을 섞습니다." : "감독 지시: 주력 구성 그대로만 뽑습니다.", "order");
-      return { ok: true };
+      return { ok: true, note: directives.correct ? "AI 보정 켬" : "AI 보정 끔" };
+    }
+    case "economy": {
+      if (!STW_SUPERVISE.economies.includes(command.value)) return fail("알 수 없는 경제 우선순위입니다");
+      directives.economy = command.value;
+      pushLog(state, side, `감독 지시: 경제 운영을 ${withKoreanDirection(ECONOMY_NAME[command.value])} 합니다.`, "order");
+      return { ok: true, note: `경제 · ${ECONOMY_NAME[command.value]}` };
+    }
+    case "expand": {
+      if (stwNexus(state, side, "natural")) return fail("확장할 자리가 없습니다(앞마당이 이미 있습니다)");
+      directives.expandAt = state.time;
+      pushLog(state, side, "감독 지시: 앞마당 확장을 서두릅니다. 지을 광물이 모일 때까지 다른 지출을 멈춥니다.", "order");
+      return { ok: true, note: "확장 서둘러" };
+    }
+    case "rally": {
+      if (!STW_SUPERVISE.rallies.includes(command.value)) return fail("알 수 없는 집결 위치입니다");
+      directives.rally = command.value;
+      pushLog(state, side, `감독 지시: 대기 병력을 ${withKoreanDirection(SUPERVISE_RALLY_NAME[command.value])} 모읍니다.`, "order");
+      return { ok: true, note: `집결 · ${SUPERVISE_RALLY_NAME[command.value]}` };
+    }
+    case "target": {
+      if (!STW_SUPERVISE.targets.includes(command.value)) return fail("알 수 없는 공격 목표입니다");
+      directives.target = command.value;
+      pushLog(state, side, `감독 지시: 공격 목표를 ${withKoreanDirection(TARGET_NAME[command.value])} 합니다.`, "order");
+      return { ok: true, note: `공격 목표 · ${TARGET_NAME[command.value]}` };
+    }
+    case "scout": {
+      const target = command.target === "resources" ? "resources" : "main";
+      const sent = runCommand(state, side, target === "resources" ? { type: "scout", target: "resources" } : { type: "scout" });
+      if (!sent.ok) return sent;
+      return { ok: true, note: target === "resources" ? "자원 정찰" : "본진 정찰" };
     }
     default:
       return fail("알 수 없는 지시입니다");
