@@ -136,5 +136,19 @@ export function mudflatCoopTeamSummary(members) {
 }
 
 export function mudflatCoopStatusLabel(status) {
-  return status === "returned" ? "귀환" : status === "down" ? "쓰러짐" : status === "away" ? "연결 끊김" : "원정 중";
+  return status === "returned" ? "귀환" : status === "down" ? "쓰러짐" : status === "away" ? "연결 끊김" : status === "held" ? "멈춤" : "원정 중";
 }
+
+/** 멈춤 보호(기술 선택·일시정지 중 무피해)는 밀물이 시작되기 이만큼 전에 끝난다. 귀환 안내가 뜨는 때와 같다. */
+export const MUDFLAT_COOP_HOLD_RELEASE_SECONDS = 10;
+
+/** 지금 멈춰 있어도 되는가. 팀의 시계는 멈추지 않으므로, 귀환할 시간이 되면 멈춤을 풀어 베이스캠프로 갈 수 있게 한다. */
+export function mudflatCoopHoldAllowed(elapsed, runSeconds) {
+  return (Number(elapsed) || 0) < runSeconds - MUDFLAT_COOP_HOLD_RELEASE_SECONDS;
+}
+
+/** 멈춤이 풀리기까지 남은 초(올림). 이미 풀렸으면 0. */
+export function mudflatCoopHoldSecondsLeft(elapsed, runSeconds) {
+  return Math.max(0, Math.ceil(runSeconds - MUDFLAT_COOP_HOLD_RELEASE_SECONDS - (Number(elapsed) || 0)));
+}
+

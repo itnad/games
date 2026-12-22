@@ -5321,9 +5321,17 @@ test("co-op prototype relays a room without simulating the game and stays apart 
   assert.match(game, /&& selfDistance < creature\.size \+ 17\) \{/);
   // 한 사람이 멈춰도 세상은 멈추지 않는다. 멈춘 사람은 움직이지 않고 피해를 받지 않으며, 그동안 레벨업이 겹치지 않는다.
   assert.match(game, /const coopHold = Boolean\(coop\) && runtime\.paused;\s*if \(runtime\.ended \|\| \(runtime\.paused && !coop\)\) return;/);
-  assert.match(game, /if \(coopRef\.current && runtime\.paused\) return false;/);
+  assert.match(game, /if \(coopRef\.current && runtime\.paused && mudflatCoopHoldAllowed\(runtime\.elapsed, MUDFLAT_RUN_SECONDS\)\) return false;/);
+  // 멈춘 채로 밀물을 넘길 수 없다: 밀물 10초 전에 멈춤이 풀리고(나가기 창 제외), 그 뒤로는 다시 멈추거나 기술 선택 창이 뜨지 않는다.
+  assert.match(game, /if \(coop && runtime\.paused && !runtime\.ended && !coopHoldAllowed && !exitOpenRef\.current\) coopReleaseRef\.current\(\);/);
+  assert.match(game, /const pick = pending\.find\(\(item\) => mudflatCanLearnSkill\(runtime\.skillInventory, item\.id, runtime\.mode, runtime\.activeSkills\)\) \?\? pending\[0\];\s*if \(pick\) \{ applyUpgrade\(runtime, pick\.id, null\); return; \}/);
+  assert.match(game, /if \(coopRef\.current && !mudflatCoopHoldAllowed\(runtime\.elapsed, MUDFLAT_RUN_SECONDS\)\) return; runtime\.paused = true;/);
+  assert.match(game, /held: status === "playing" && runtime\.paused,/);
+  assert.match(game, /peer\.held \? `\$\{peer\.name\} · \$\{mudflatCoopStatusLabel\("held"\)\}` : peer\.name;/);
+  assert.match(session, /peer\.held = p\[10\] === 1;/);
+  assert.match(game, /같이 하기에서는 시간이 멈추지 않습니다\./);
   assert.match(game, /if \(coopHold\) \{ inputX = 0; inputY = 0; \}/);
-  assert.match(game, /if \(runtime\.xp >= runtime\.nextXp && !coopHold\) \{/);
+  assert.match(game, /if \(runtime\.xp >= runtime\.nextXp && !coopHold && coopHoldAllowed\) \{/);
   // 팀에 하나: 돌발 물살 대피처는 정하는 사람만 팀 한가운데 기준으로 놓고, 대장 생물도 그 사람만 부른다. 베이스캠프는 출발점에 고정한다.
   assert.match(game, /if \(afterTide && hillCycle > runtime\.lastHillCycle && \(!coop \|\| coop\.isAuthority\(\)\)\) \{/);
   assert.match(game, /nextHillPosition\(coop \? coop\.hillOrigin\(runtime\.player\) : runtime\.player, runtime\.stage, hillCycle\)/);

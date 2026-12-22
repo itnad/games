@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  MUDFLAT_COOP_HOLD_RELEASE_SECONDS,
   MUDFLAT_COOP_MAX_PLAYERS,
   MUDFLAT_COOP_MAX_STAGE,
   MUDFLAT_COOP_MIN_STAGE,
@@ -10,6 +11,8 @@ import {
   encodeMudflatCoopFrame,
   mudflatCoopCentroid,
   mudflatCoopCreatureLoad,
+  mudflatCoopHoldAllowed,
+  mudflatCoopHoldSecondsLeft,
   mudflatCoopHostId,
   mudflatCoopNearestPoint,
   mudflatCoopPlayerColor,
@@ -117,4 +120,17 @@ test("the team summary adds scores and counts who returned", () => {
   assert.equal(mudflatCoopStatusLabel("down"), "쓰러짐");
   assert.equal(mudflatCoopStatusLabel("away"), "연결 끊김");
   assert.equal(mudflatCoopStatusLabel("playing"), "원정 중");
+  assert.equal(mudflatCoopStatusLabel("held"), "멈춤");
+});
+
+test("pause protection ends ten seconds before the tide so nobody can sit out the return", () => {
+  assert.equal(MUDFLAT_COOP_HOLD_RELEASE_SECONDS, 10);
+  assert.equal(mudflatCoopHoldAllowed(0, 240), true);
+  assert.equal(mudflatCoopHoldAllowed(229.9, 240), true);
+  assert.equal(mudflatCoopHoldAllowed(230, 240), false);
+  assert.equal(mudflatCoopHoldAllowed(400, 240), false);
+  assert.equal(mudflatCoopHoldSecondsLeft(0, 240), 230);
+  assert.equal(mudflatCoopHoldSecondsLeft(226.2, 240), 4);
+  assert.equal(mudflatCoopHoldSecondsLeft(230, 240), 0);
+  assert.equal(mudflatCoopHoldSecondsLeft(300, 240), 0);
 });

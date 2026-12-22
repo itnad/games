@@ -27,13 +27,13 @@ export type MudflatCoopHill = { cycle: number; x: number; y: number };
 export type MudflatCoopPeer = {
   id: number; name: string; color: string; status: MudflatCoopStatus;
   x: number; y: number; targetX: number; targetY: number; positioned: boolean;
-  facing: number; walking: boolean; stride: number;
+  facing: number; walking: boolean; stride: number; held: boolean;
   hp: number; maxHp: number; score: number; caught: number; level: number;
   elapsed: number; hill: MudflatCoopHill | null; seenAt: number;
 };
 export type MudflatCoopSelf = {
   status: "playing" | "down" | "returned";
-  x: number; y: number; facing: number; walking: boolean;
+  x: number; y: number; facing: number; walking: boolean; held: boolean;
   hp: number; maxHp: number; score: number; caught: number; level: number;
   elapsed: number; hill: MudflatCoopHill | null;
 };
@@ -171,7 +171,7 @@ export class MudflatCoopSession {
     if (!peer) {
       peer = {
         id, name: normalizeMudflatCoopName(name), color: mudflatCoopPlayerColor(id), status: "lobby",
-        x: 0, y: 0, targetX: 0, targetY: 0, positioned: false, facing: 0, walking: false, stride: 0,
+        x: 0, y: 0, targetX: 0, targetY: 0, positioned: false, facing: 0, walking: false, stride: 0, held: false,
         hp: 0, maxHp: 0, score: 0, caught: 0, level: 1, elapsed: 0, hill: null, seenAt: performance.now(),
       };
       this.peers.set(id, peer);
@@ -228,6 +228,7 @@ export class MudflatCoopSession {
       peer.facing = finite(p[2]); peer.walking = p[3] === 1;
       peer.hp = finite(p[4]); peer.maxHp = finite(p[5]); peer.score = finite(p[6]); peer.caught = finite(p[7]); peer.level = finite(p[8], 1);
       peer.status = STATUS_CODES[Math.floor(finite(p[9], 1))] ?? "playing";
+      peer.held = p[10] === 1;
     }
     peer.elapsed = finite(payload.e, peer.elapsed);
     peer.seenAt = performance.now();
@@ -383,7 +384,7 @@ export class MudflatCoopSession {
   private payload(self: MudflatCoopSelf) {
     const message: Record<string, unknown> = {
       t: "s",
-      p: [Math.round(self.x), Math.round(self.y), Math.round(self.facing * 100) / 100, self.walking ? 1 : 0, Math.round(self.hp), Math.round(self.maxHp), Math.floor(self.score), Math.floor(self.caught), Math.floor(self.level), STATUS_CODES.indexOf(self.status)],
+      p: [Math.round(self.x), Math.round(self.y), Math.round(self.facing * 100) / 100, self.walking ? 1 : 0, Math.round(self.hp), Math.round(self.maxHp), Math.floor(self.score), Math.floor(self.caught), Math.floor(self.level), STATUS_CODES.indexOf(self.status), self.held ? 1 : 0],
       e: Math.round(self.elapsed * 100) / 100,
     };
     if (this.game) message.g = [this.game.stage, this.game.seed];
