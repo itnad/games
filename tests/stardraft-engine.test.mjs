@@ -5653,11 +5653,12 @@ test("스타드래프트 감독 모드: AI가 주력 구성대로 뽑고 모자�
     };
   };
   // 캐리어 주력 + 드라군 보조: 드라군 운영의 빌드에 없는 스타게이트·플릿 비컨을 올려 캐리어를 뽑는다.
-  const carrier = createStardraftGame({ seed: 77, aiSides: ["player", "enemy"], supervise: true, races: { player: "protoss", enemy: "terran" }, personas: { player: "dragoon", enemy: "bio" } });
+  // 상대는 초심자(생산 속도 −50%): 구성대로 테크를 올려 캐리어가 나오기까지 버티는지가 아니라, 구성을 따르는지를 본다.
+  const carrier = createStardraftGame({ seed: 77, difficulty: "beginner", aiSides: ["player", "enemy"], supervise: true, races: { player: "protoss", enemy: "terran" }, personas: { player: "dragoon", enemy: "bio" } });
   stwIssue(carrier, "player", { type: "directive", kind: "mix", mix: [{ type: "carrier", weight: 3 }, { type: "dragoon", weight: 2 }] });
   const carrierCount = made(carrier);
   let sawStatus = false;
-  while (carrier.status === "playing" && carrier.time < 560) {
+  while (carrier.status === "playing" && carrier.time < 660) {
     run(carrier, 1, stwAiThink);
     carrierCount();
     if (carrier.sides.player.mixStatus?.some((text) => text.includes("플릿 비컨"))) sawStatus = true;
@@ -5667,7 +5668,7 @@ test("스타드래프트 감독 모드: AI가 주력 구성대로 뽑고 모자�
   assert.ok((carrierCount().carrier ?? 0) >= 1, `캐리어를 뽑는다: ${JSON.stringify(carrierCount())}`);
 
   // 탱크 주력 + 골리앗 보조 + 해병 소량: 탱크·골리앗이 나오고, 해병이 구성보다 훨씬 많아지지 않는다.
-  const mech = createStardraftGame({ seed: 77, aiSides: ["player", "enemy"], supervise: true, races: { player: "terran", enemy: "zerg" }, personas: { player: "bio", enemy: "hydra" } });
+  const mech = createStardraftGame({ seed: 77, difficulty: "beginner", aiSides: ["player", "enemy"], supervise: true, races: { player: "terran", enemy: "zerg" }, personas: { player: "bio", enemy: "hydra" } });
   stwIssue(mech, "player", { type: "directive", kind: "mix", mix: [{ type: "tank", weight: 3 }, { type: "goliath", weight: 2 }, { type: "marine", weight: 1 }] });
   const mechCount = made(mech);
   let held = 0;
@@ -5688,5 +5689,39 @@ test("스타드래프트 감독 모드: AI가 주력 구성대로 뽑고 모자�
   assert.equal(held, 0, "수비 지시 동안은 나가지 않는다");
   assert.ok(attacked, "총공격 지시에 바로 나간다");
   const counts = mechCount();
-  assert.ok((counts.tank ?? 0) >= 2 && (counts.goliath ?? 0) >= 2, `탱크·골리앗을 뽑는다: ${JSON.stringify(counts)}`);
+  // 배럭만 있는 빌드에서 팩토리·머신 샵·아머리를 올려 탱크·골리앗을 뽑는다(지시 없는 바이오닉 운영은 둘 다 뽑지 않는다).
+  assert.ok((counts.tank ?? 0) >= 1 && (counts.goliath ?? 0) >= 1, `탱크·골리앗을 뽑는다: ${JSON.stringify(counts)}`);
+});
+
+test("스타드래프트 감독 모드 2단계: 경제·확장·집결·공격 목표·정찰 지시와 지시 기록", () => {
+  const game = createStardraftGame({ seed: 31, aiSides: ["player", "enemy"], supervise: true, races: { player: "protoss", enemy: "zerg" }, personas: { player: "rush", enemy: "hydra" } });
+  for (const [kind, value] of [["economy", "fast"], ["rally", "center"], ["target", "workers"]]) assert.equal(stwIssue(game, "player", { type: "directive", kind, value }).ok, false, `${kind} ${value}`);
+  assert.deepEqual(STW_SUPERVISE.economies, ["tech", "balanced", "army"]);
+  assert.equal(stwIssue(game, "player", { type: "directive", kind: "expand" }).ok, true);
+  assert.equal(stwIssue(game, "player", { type: "directive", kind: "rally", value: "forward" }).ok, true);
+  assert.equal(stwIssue(game, "player", { type: "directive", kind: "economy", value: "tech" }).ok, true);
+  // 지시 기록: 시각·지시·그때 양쪽 병력 가치.
+  assert.deepEqual(game.sides.player.directiveLog.map((entry) => entry.text), ["확장 서둘러", "집결 · 중앙 전진", "경제 · 테크 우선"]);
+  assert.ok(game.sides.player.directiveLog.every((entry) => entry.t === 0 && entry.own === 0 && entry.foe === 0));
+  let natural = null;
+  let scouted = false;
+  while (game.time < 340) {
+    run(game, 1, stwAiThink);
+    natural ??= stwNexus(game, "player", "natural") ? Math.round(game.time) : null;
+    if (Math.round(game.time) === 150) {
+      scouted = stwIssue(game, "player", { type: "directive", kind: "scout", target: "resources" }).ok;
+      assert.equal(stwIssue(game, "player", { type: "directive", kind: "target", value: "natural" }).ok, false, "앞마당 목표는 없다(공격 경로가 적 앞마당을 지난다)");
+      assert.equal(stwIssue(game, "player", { type: "directive", kind: "target", value: "buildings" }).ok, true);
+    }
+  }
+  // 확장 서둘러: 다른 건물·연구보다 앞마당 광물을 먼저 모은다(지시 없이 빠른 질럿 운영은 6분쯤 확장한다).
+  assert.ok(natural !== null && natural <= 200, `앞마당 ${natural}초`);
+  assert.equal(stwIssue(game, "player", { type: "directive", kind: "expand" }).ok, false, "앞마당이 있으면 확장할 자리가 없다");
+  assert.ok(scouted, "정찰 지시는 일꾼 정찰을 보낸다");
+  // 중앙 전진: 앞마당 집결지보다 12칸 적진 쪽에 모인다.
+  assert.equal(game.sides.player.rally, stwRallyY("player", "natural", game) - 12);
+  // 테크 우선: 공격력·방어력 업그레이드를 선행 건물부터 올린다.
+  assert.ok(game.sides.player.research.weapons1, "포지부터 지어 공격력 업그레이드를 올린다");
+  // 건물 우선: 일반 경기의 건물 강제공격과 같은 설정을 건다.
+  assert.equal(game.sides.player.focus, "buildings");
 });

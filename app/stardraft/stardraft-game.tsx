@@ -1840,11 +1840,72 @@ const POSTURE_LABEL: Record<"aggressive" | "balanced" | "defensive", [string, st
 };
 const MIX_WEIGHTS: [1 | 2 | 3, string][] = [[3, "주력"], [2, "보조"], [1, "소량"]];
 
+const ECONOMY_LABEL: Record<"tech" | "balanced" | "army", [string, string]> = {
+  tech: ["테크 우선", "다음 테크·업그레이드 자원을 먼저 모으고, 그동안 생산을 줄입니다"],
+  balanced: ["균형", "전략의 기본 운영을 따릅니다"],
+  army: ["병력 우선", "자원을 모으느라 생산 건물을 멈추지 않습니다"],
+};
+const RALLY_LABEL: Record<"main" | "natural" | "forward", string> = { main: "본진", natural: "앞마당", forward: "중앙 전진" };
+const TARGET_LABEL: Record<"fight" | "buildings", [string, string]> = {
+  fight: ["교전 우선", "맞으면 반격하고 싸울 수 있는 적부터 칩니다. 공격 병력은 적 앞마당을 지나 본진으로 갑니다"],
+  buildings: ["건물 우선", "맞아도 근처 건물부터 깹니다"],
+};
+type SupervisorTab = "orders" | "economy" | "info";
+
+/** 지시 하나의 결과: 지시 뒤 30초가 지난 첫 기록점의 양쪽 병력 가치. 아직이면 null. */
+function directiveOutcome(game: StwState, entry: { t: number; own: number; foe: number }) {
+  const point = (game.history ?? []).find((item) => item.t >= entry.t + 30);
+  if (!point) return null;
+  return { own: point.player.army, foe: point.enemy.army };
+}
+
+/** 지시 기록(정보 탭·결과 화면): 시각·지시·그 뒤 30초의 양쪽 병력 가치 변화. */
+function DirectiveTimeline({ game, limit = 40 }: { game: StwState; limit?: number }) {
+  const log = (game.sides.player.directiveLog ?? []).slice(-limit).reverse();
+  if (!log.length) return <p className="stw-hint">아직 내린 지시가 없습니다.</p>;
+  const change = (from: number, to: number) => `${from} → ${to}${to < from ? ` (−${Math.round((1 - to / Math.max(1, from)) * 100)}%)` : ""}`;
+  return (
+    <ol className="stw-supervise-timeline">
+      {log.map((entry, index) => {
+        const after = directiveOutcome(game, entry);
+        return (
+          <li key={`${entry.t}-${index}`}>
+            <time>{stwClock(entry.t)}</time>
+            <b>{entry.text}</b>
+            <span>{after ? `30초 뒤 · 우리 ${change(entry.own, after.own)} · 적 ${change(entry.foe, after.foe)}` : `지금 · 우리 ${entry.own} · 적 ${entry.foe}`}</span>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+/** 상대 정보(정보 탭): AI가 본 것만 보여 준다. 정찰 요약, 최근 한 번에 본 적 병력, 본 방어 건물, 마지막 정찰 시각. */
+function SupervisorIntel({ game }: { game: StwState }) {
+  const side = game.sides.player;
+  const memory = (side as unknown as { ai?: { peakTypes?: string[]; peakFoeAt?: number } }).ai;
+  const counts: Record<string, number> = {};
+  for (const type of memory?.peakTypes ?? []) counts[type] = (counts[type] ?? 0) + 1;
+  const top = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 3);
+  const defenses = Object.values(side.seen ?? {}).filter((item) => (STW_BUILDINGS as Record<string, { damage?: number }>)[item.type]?.damage).length;
+  return (
+    <dl className="stw-supervise-intel">
+      <dt>정찰 요약</dt>
+      <dd>{side.intel ? `${intelSummary(side.intel)} · ${stwClock(side.intel.time)}에 봄` : "아직 정찰하지 못했습니다"}</dd>
+      <dt>최근 본 적 병력</dt>
+      <dd>{top.length ? `${top.map(([type, count]) => `${STW_UNITS[type as keyof typeof STW_UNITS]?.name ?? type} ${count}`).join(" · ")}${memory?.peakFoeAt !== undefined ? ` · ${stwClock(memory.peakFoeAt)}` : ""}` : "아직 보지 못했습니다"}</dd>
+      <dt>본 방어 건물</dt>
+      <dd>{defenses ? `${defenses}개` : "보지 못했습니다"}</dd>
+    </dl>
+  );
+}
+
 /**
- * 감독 패널(감독 경기): 조작 탭 대신 전략·주력 구성·운영 성향과 총공격·수비 지시를 낸다. 유닛을 하나하나 움직이는 조작은 없다.
+ * 감독 패널(감독 경기): 조작 탭 대신 지시·운영·정보 탭을 둔다. 유닛을 하나하나 움직이는 조작은 없다.
  * 지시는 모두 directive 명령이라 경기 기록(연대기)과 다시 보기에 남는다.
  */
 function SupervisorPanel({ game, issue, locked }: { game: StwState; issue: Issue; locked: boolean }) {
+  const [tab, setTab] = useState<SupervisorTab>("orders");
   const side = game.sides.player;
   const race = side.race;
   const directives = side.directives ?? { posture: "balanced", mix: [], correct: true };
@@ -1861,61 +1922,115 @@ function SupervisorPanel({ game, issue, locked }: { game: StwState; issue: Issue
   const chosen = slots.filter((item) => item.type);
   const changed = JSON.stringify(chosen) !== JSON.stringify(directives.mix);
   const holdLeft = directives.holdUntil !== undefined ? Math.max(0, Math.ceil(directives.holdUntil - game.time)) : 0;
+  const hasNatural = game.buildings.some((building) => building.side === "player" && building.base === "natural" && STW_RACES[race].base === building.type);
   const recent = game.log.filter((entry) => entry.side === "player" && /^(감독 지시|AI 보정)/.test(entry.text)).slice(-3).reverse();
+  const economy = (directives.economy ?? "balanced") as keyof typeof ECONOMY_LABEL;
+  const target = (directives.target ?? "fight") as keyof typeof TARGET_LABEL;
+  const tabs: [SupervisorTab, string][] = [["orders", "지시"], ["economy", "운영"], ["info", "정보"]];
   return (
     <section className="stw-panel stw-supervise" aria-label="감독 패널" inert={locked || undefined}>
-      <div className="stw-panel-body">
-        <h3 className="stw-section">전략</h3>
-        <label className="stw-supervise-field">
-          <span>{current ? current.name : "정하는 중"}</span>
-          <select aria-label="전략 바꾸기" value={side.persona ?? ""} disabled={wait > 0} onChange={(event) => issue({ type: "directive", kind: "persona", persona: event.target.value }, "전략을 바꿨습니다")}>
-            {personas.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-          </select>
-        </label>
-        <p className="stw-hint">{wait > 0 ? `${wait}초 뒤에 다시 바꿀 수 있습니다. ` : ""}{current?.note ?? ""}</p>
-
-        <h3 className="stw-section">주력 구성</h3>
-        <div className="stw-supervise-mix">
-          {slots.map((item, index) => (
-            <div key={index} className="stw-supervise-slot">
-              <select aria-label={`구성 ${index + 1}번 유닛`} value={item.type} onChange={(event) => setSlot(index, { type: event.target.value })}>
-                <option value="">{index === 0 ? "전략 기본 구성" : "없음"}</option>
-                {units.map((type) => <option key={type} value={type} disabled={slots.some((other, at) => at !== index && other.type === type)}>{STW_UNITS[type as keyof typeof STW_UNITS].name}</option>)}
-              </select>
-              <div className="stw-segment" role="radiogroup" aria-label={`구성 ${index + 1}번 비중`}>
-                {MIX_WEIGHTS.map(([weight, label]) => (
-                  <button key={weight} type="button" role="radio" aria-checked={item.weight === weight} className={item.weight === weight ? "active" : ""} disabled={!item.type} onClick={() => setSlot(index, { weight })}>{label}</button>
-                ))}
-              </div>
+      <nav className="stw-tabs">
+        {tabs.map(([id, label]) => <button key={id} type="button" aria-pressed={tab === id} className={tab === id ? "active" : ""} onClick={() => setTab(id)}>{label}</button>)}
+      </nav>
+      <div className="stw-panel-body" key={tab}>
+        {tab === "orders" ? (
+          <>
+            <div className="stw-supervise-orders">
+              <button type="button" className="stw-primary" onClick={() => issue({ type: "directive", kind: "attack" }, "총공격을 지시했습니다")}>지금 총공격</button>
+              <button type="button" className="stw-secondary" onClick={() => issue({ type: "directive", kind: "hold", seconds: STW_SUPERVISE.holdSeconds }, "수비를 지시했습니다")}>
+                {holdLeft ? `수비 중 · ${holdLeft}초` : `후퇴·수비 ${STW_SUPERVISE.holdSeconds}초`}
+              </button>
             </div>
-          ))}
-        </div>
-        <button type="button" className="stw-primary" disabled={!changed} onClick={() => issue({ type: "directive", kind: "mix", mix: chosen }, chosen.length ? "주력 구성을 바꿨습니다" : "전략의 기본 구성으로 돌렸습니다")}>
-          {chosen.length ? "이 구성으로 생산" : "전략 기본 구성으로"}
-        </button>
-        {side.mixStatus?.length ? <ul className="stw-supervise-status">{side.mixStatus.map((text) => <li key={text}>{text}</li>)}</ul> : null}
-        <label className="stw-supervise-check">
-          <input type="checkbox" checked={directives.correct !== false} onChange={(event) => issue({ type: "directive", kind: "correct", value: event.target.checked })} />
-          <span>AI 보정 허용 · 구성에 없어도 위급하면 탐지·대공 유닛을 섞고, 기지가 공격받으면 다른 생산 건물도 돌립니다</span>
-        </label>
+            <h3 className="stw-section">공격 목표</h3>
+            <div className="stw-segment stw-supervise-two" role="radiogroup" aria-label="공격 목표">
+              {STW_SUPERVISE.targets.map((id) => {
+                const key = id as keyof typeof TARGET_LABEL;
+                return <button key={id} type="button" role="radio" aria-checked={target === key} className={target === key ? "active" : ""} onClick={() => issue({ type: "directive", kind: "target", value: key })}>{TARGET_LABEL[key][0]}</button>;
+              })}
+            </div>
+            <p className="stw-hint">{TARGET_LABEL[target][1]}</p>
+            <h3 className="stw-section">집결 위치</h3>
+            <div className="stw-segment" role="radiogroup" aria-label="집결 위치">
+              {STW_SUPERVISE.rallies.map((id) => {
+                const key = id as keyof typeof RALLY_LABEL;
+                return <button key={id} type="button" role="radio" aria-checked={directives.rally === key} className={directives.rally === key ? "active" : ""} onClick={() => issue({ type: "directive", kind: "rally", value: key })}>{RALLY_LABEL[key]}</button>;
+              })}
+            </div>
+            <p className="stw-hint">{directives.rally ? "기지가 공격받으면 AI가 먼저 병력을 불러들입니다." : "고르지 않으면 AI가 앞마당 유무와 경계 상황에 맞춰 정합니다."}</p>
+            <h3 className="stw-section">정찰</h3>
+            <div className="stw-supervise-orders">
+              <button type="button" className="stw-secondary" onClick={() => issue({ type: "directive", kind: "scout", target: "main" }, "본진 정찰을 보냈습니다")}>본진 정찰</button>
+              <button type="button" className="stw-secondary" onClick={() => issue({ type: "directive", kind: "scout", target: "resources" }, "자원 정찰을 보냈습니다")}>자원 정찰</button>
+            </div>
+            {recent.length ? <ul className="stw-supervise-log">{recent.map((entry) => <li key={entry.id}><time>{stwClock(entry.time)}</time>{entry.text}</li>)}</ul> : null}
+          </>
+        ) : null}
+        {tab === "economy" ? (
+          <>
+            <h3 className="stw-section">전략</h3>
+            <label className="stw-supervise-field">
+              <span>{current ? current.name : "정하는 중"}</span>
+              <select aria-label="전략 바꾸기" value={side.persona ?? ""} disabled={wait > 0} onChange={(event) => issue({ type: "directive", kind: "persona", persona: event.target.value }, "전략을 바꿨습니다")}>
+                {personas.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+              </select>
+            </label>
+            <p className="stw-hint">{wait > 0 ? `${wait}초 뒤에 다시 바꿀 수 있습니다. ` : ""}{current?.note ?? ""}</p>
 
-        <h3 className="stw-section">운영 성향</h3>
-        <div className="stw-segment" role="radiogroup" aria-label="운영 성향">
-          {STW_SUPERVISE.postures.map((id) => {
-            const key = id as keyof typeof POSTURE_LABEL;
-            return <button key={id} type="button" role="radio" aria-checked={directives.posture === id} className={directives.posture === id ? "active" : ""} onClick={() => issue({ type: "directive", kind: "posture", value: key })}>{POSTURE_LABEL[key][0]}</button>;
-          })}
-        </div>
-        <p className="stw-hint">{POSTURE_LABEL[(directives.posture ?? "balanced") as keyof typeof POSTURE_LABEL][1]}</p>
+            <h3 className="stw-section">주력 구성</h3>
+            <div className="stw-supervise-mix">
+              {slots.map((item, index) => (
+                <div key={index} className="stw-supervise-slot">
+                  <select aria-label={`구성 ${index + 1}번 유닛`} value={item.type} onChange={(event) => setSlot(index, { type: event.target.value })}>
+                    <option value="">{index === 0 ? "전략 기본 구성" : "없음"}</option>
+                    {units.map((type) => <option key={type} value={type} disabled={slots.some((other, at) => at !== index && other.type === type)}>{STW_UNITS[type as keyof typeof STW_UNITS].name}</option>)}
+                  </select>
+                  <div className="stw-segment" role="radiogroup" aria-label={`구성 ${index + 1}번 비중`}>
+                    {MIX_WEIGHTS.map(([weight, label]) => (
+                      <button key={weight} type="button" role="radio" aria-checked={item.weight === weight} className={item.weight === weight ? "active" : ""} disabled={!item.type} onClick={() => setSlot(index, { weight })}>{label}</button>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+            <button type="button" className="stw-primary" disabled={!changed} onClick={() => issue({ type: "directive", kind: "mix", mix: chosen }, chosen.length ? "주력 구성을 바꿨습니다" : "전략의 기본 구성으로 돌렸습니다")}>
+              {chosen.length ? "이 구성으로 생산" : "전략 기본 구성으로"}
+            </button>
+            {side.mixStatus?.length ? <ul className="stw-supervise-status">{side.mixStatus.map((text) => <li key={text}>{text}</li>)}</ul> : null}
+            <label className="stw-supervise-check">
+              <input type="checkbox" checked={directives.correct !== false} onChange={(event) => issue({ type: "directive", kind: "correct", value: event.target.checked })} />
+              <span>AI 보정 허용 · 구성에 없어도 위급하면 탐지·대공 유닛을 섞고, 기지가 공격받으면 다른 생산 건물도 돌립니다</span>
+            </label>
 
-        <h3 className="stw-section">지시</h3>
-        <div className="stw-supervise-orders">
-          <button type="button" className="stw-primary" onClick={() => issue({ type: "directive", kind: "attack" }, "총공격을 지시했습니다")}>지금 총공격</button>
-          <button type="button" className="stw-secondary" onClick={() => issue({ type: "directive", kind: "hold", seconds: STW_SUPERVISE.holdSeconds }, "수비를 지시했습니다")}>
-            {holdLeft ? `수비 중 · ${holdLeft}초` : `후퇴·수비 ${STW_SUPERVISE.holdSeconds}초`}
-          </button>
-        </div>
-        {recent.length ? <ul className="stw-supervise-log">{recent.map((entry) => <li key={entry.id}><time>{stwClock(entry.time)}</time>{entry.text}</li>)}</ul> : null}
+            <h3 className="stw-section">운영 성향</h3>
+            <div className="stw-segment" role="radiogroup" aria-label="운영 성향">
+              {STW_SUPERVISE.postures.map((id) => {
+                const key = id as keyof typeof POSTURE_LABEL;
+                return <button key={id} type="button" role="radio" aria-checked={directives.posture === id} className={directives.posture === id ? "active" : ""} onClick={() => issue({ type: "directive", kind: "posture", value: key })}>{POSTURE_LABEL[key][0]}</button>;
+              })}
+            </div>
+            <p className="stw-hint">{POSTURE_LABEL[(directives.posture ?? "balanced") as keyof typeof POSTURE_LABEL][1]}</p>
+
+            <h3 className="stw-section">경제</h3>
+            <div className="stw-segment" role="radiogroup" aria-label="경제 우선순위">
+              {STW_SUPERVISE.economies.map((id) => {
+                const key = id as keyof typeof ECONOMY_LABEL;
+                return <button key={id} type="button" role="radio" aria-checked={economy === key} className={economy === key ? "active" : ""} onClick={() => issue({ type: "directive", kind: "economy", value: key })}>{ECONOMY_LABEL[key][0]}</button>;
+              })}
+            </div>
+            <p className="stw-hint">{ECONOMY_LABEL[economy][1]}</p>
+            <button type="button" className="stw-secondary" disabled={hasNatural || directives.expandAt !== undefined} onClick={() => issue({ type: "directive", kind: "expand" }, "확장을 지시했습니다")}>
+              {hasNatural ? "확장할 자리 없음 · 앞마당 있음" : directives.expandAt !== undefined ? "앞마당 확장 준비 중" : "앞마당 확장 서둘러"}
+            </button>
+          </>
+        ) : null}
+        {tab === "info" ? (
+          <>
+            <h3 className="stw-section">상대 정보 · AI가 본 것</h3>
+            <SupervisorIntel game={game} />
+            <h3 className="stw-section">지시 기록</h3>
+            <DirectiveTimeline game={game} />
+          </>
+        ) : null}
       </div>
     </section>
   );
@@ -2196,7 +2311,13 @@ function ResultOverlay({ game, record, onMenu, onExit, replayMatched = null, dai
             <ul>{nextTips.map((text) => <li key={text}>{text}</li>)}</ul>
           </div>
         ) : null}
-        {daily ? <p className="stw-result-record">오늘의 대전은 전적과 최근 경기에 넣지 않습니다.</p> : replaying ? <p className="stw-result-record">다시 보기는 전적에 넣지 않습니다.{replayMatched === false ? " 게임 판이 바뀌어 실제 경기와 다르게 흘러갔을 수 있습니다." : ""}</p> : spectating ? <p className="stw-result-record">AI 대 AI 경기는 전적에 넣지 않습니다.</p> : game.lab ? <p className="stw-result-record">실험 경기는 전적에 넣지 않습니다.</p> : <p className="stw-result-record">전적 {record.wins}승 {record.losses}패</p>}
+        {game.supervise ? (
+          <div className="stw-result-supervise">
+            <h3>지시 기록</h3>
+            <DirectiveTimeline game={game} limit={12} />
+          </div>
+        ) : null}
+        {game.supervise ? <p className="stw-result-record">감독전은 일반 전적과 최근 경기에 넣지 않고 따로 셉니다.</p> : daily ? <p className="stw-result-record">오늘의 대전은 전적과 최근 경기에 넣지 않습니다.</p> : replaying ? <p className="stw-result-record">다시 보기는 전적에 넣지 않습니다.{replayMatched === false ? " 게임 판이 바뀌어 실제 경기와 다르게 흘러갔을 수 있습니다." : ""}</p> : spectating ? <p className="stw-result-record">AI 대 AI 경기는 전적에 넣지 않습니다.</p> : game.lab ? <p className="stw-result-record">실험 경기는 전적에 넣지 않습니다.</p> : <p className="stw-result-record">전적 {record.wins}승 {record.losses}패</p>}
         <div className={aiLost ? "stw-result-tools" : "stw-result-tools one"}>
           <button type="button" className="stw-secondary" onClick={() => setReport("bug")}>버그 리포트</button>
           {aiLost ? <button type="button" className="stw-secondary" onClick={() => setReport("ai")}>AI 개선 자료</button> : null}

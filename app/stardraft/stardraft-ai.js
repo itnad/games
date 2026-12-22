@@ -451,6 +451,7 @@ export function stwAiThink(state, side) {
   supervisePersona(state, side, memory);
   aiThink(state, side);
   superviseProduction(state, side, memory);
+  superviseEconomy(state, side, memory);
 }
 
 /** 감독 경기의 지시(내 진영만). 일반 경기·상대 진영은 null. */
@@ -526,6 +527,83 @@ function techStep(state, side, type) {
   return def.requiresResearch ? researchStep(state, side, def.requiresResearch) : null;
 }
 
+/** 주력 구성의 테크 값을 모으느라 생산을 멈추려면 있어야 하는 전투 유닛 인구. */
+const MIX_GUARD_SUPPLY = 8;
+
+/** 테크 우선일 때 올리는 공격력·방어력 업그레이드(종족별, 앞에서부터). */
+const UPGRADES = {
+  protoss: ["weapons1", "armor1", "shields1", "weapons2"],
+  terran: ["infWeapons1", "infArmor1", "infWeapons2"],
+  zerg: ["zMissile1", "zMelee1", "zCarapace1", "zMissile2", "zMelee2"],
+};
+
+/** 생산 건물 라인을 모두 멈춘다(기지가 공격받는 동안은 멈추지 않는다). */
+function pauseProduction(state, side) {
+  for (const building of state.buildings) {
+    if (building.side === side && STW_PRODUCERS.includes(building.type) && building.line) stwCommand(state, side, { type: "line", buildingId: building.id, unit: null });
+  }
+}
+
+/** 본진·앞마당 16칸 안에 적 전투 유닛이 3기 이상 있는지. */
+function basesRaided(state, side) {
+  const bases = ["main", "natural"].map((base) => stwNexus(state, side, base)).filter(Boolean);
+  return state.units.filter((unit) => unit.side !== side && unit.hp > 0 && STW_UNITS[unit.type].damage && !STW_UNITS[unit.type].worker
+    && bases.some((nexus) => Math.hypot(unit.x - nexus.x, unit.y - nexus.y) < 16)).length >= 3;
+}
+
+/**
+ * 감독의 경제 지시(감독 경기의 내 진영). AI가 생산 라인을 건 뒤에 덮어쓴다.
+ * - 확장 서둘러(expandAt): 앞마당을 바로 짓고, 광물이 모자라면 다 모일 때까지 생산을 멈춘다. 앞마당이 서면(짓기 시작하면) 지시를 마친다.
+ * - 테크 우선: AI가 다음 건물·연구에 아껴 둔 자원(memory.reserve)이 모자라면 생산을 멈추고, 공격력·방어력 업그레이드를 선행 건물부터 올린다.
+ * - 병력 우선: AI가 자원을 모으느라 멈춘 생산 건물을 다시 돌린다(지난번에 건 유닛, 없으면 그 건물에서 뽑을 수 있는 첫 유닛).
+ * 기지가 공격받는 동안에는 생산을 멈추지 않는다.
+ */
+function superviseEconomy(state, side, memory) {
+  const record = state.sides[side];
+  const directives = record.directives;
+  if (!directives) return;
+  const raided = basesRaided(state, side);
+  memory.lastLines ??= {};
+  if (directives.expandAt !== undefined) {
+    if (stwNexus(state, side, "natural")) {
+      delete directives.expandAt;
+      intent(state, side, "앞마당 확장을 시작했습니다");
+    } else {
+      const result = stwCommand(state, side, { type: "build", building: "expand" });
+      if (result.ok) {
+        delete directives.expandAt;
+        intent(state, side, "앞마당 확장을 시작했습니다");
+      } else if (/광물|자원|부족/.test(result.reason ?? "")) {
+        if (!raided) pauseProduction(state, side);
+        intent(state, side, `앞마당 확장 광물을 모으는 중 · ${Math.floor(record.minerals)}/${STW_BUILDINGS[STW_RACES[record.race].base].minerals}`);
+        return;
+      } else {
+        // 앞마당에 적이 있는 것처럼 잠깐 막힌 경우는 지시를 남겨 두고 이유만 보여 준다.
+        intent(state, side, `앞마당을 아직 지을 수 없습니다 · ${result.reason ?? ""}`);
+      }
+    }
+  }
+  if (directives.economy === "tech") {
+    const step = (UPGRADES[record.race] ?? []).map((id) => researchStep(state, side, id)).find((item) => item && !item.wait);
+    if (step?.build) stwCommand(state, side, { type: "build", building: step.build });
+    else if (step?.research) stwCommand(state, side, { type: "research", research: step.research });
+    const saved = memory.reserve ?? { minerals: 0, gas: 0 };
+    if (!raided && (record.minerals < saved.minerals || record.gas < saved.gas)) pauseProduction(state, side);
+  } else if (directives.economy === "army") {
+    for (const building of state.buildings) {
+      if (building.side !== side || !STW_PRODUCERS.includes(building.type) || !stwDone(building)) continue;
+      if (building.line) {
+        memory.lastLines[building.id] = building.line;
+        continue;
+      }
+      // 주력 구성이 일부러 쉬게 한 건물은 그대로 둔다(구성에 없는 유닛만 뽑을 수 있는 건물).
+      if (directives.mix?.length) continue;
+      const unit = memory.lastLines[building.id] ?? STW_PRODUCER_UNITS[building.type]?.find((type) => unitReady(state, side, type) && !STW_UNITS[type].transport && !STW_UNITS[type].detector);
+      if (unit) stwCommand(state, side, { type: "line", buildingId: building.id, unit });
+    }
+  }
+}
+
 /** 공중을 칠 수 있는 유닛인지. */
 function hitsAir(type) {
   const def = STW_UNITS[type];
@@ -545,6 +623,7 @@ function superviseProduction(state, side, memory) {
   const mix = directives?.mix ?? [];
   if (!mix.length) {
     record.mixStatus = null;
+    memory.mixSave = null;
     return;
   }
   const missing = mix.filter((item) => !unitReady(state, side, item.type));
@@ -556,7 +635,7 @@ function superviseProduction(state, side, memory) {
     const step = techStep(state, side, item.type);
     if (!step) continue;
     const cost = step.build ? STW_BUILDINGS[step.build] : step.research ? STW_RESEARCH[step.research] : null;
-    if (cost && !saving && (record.minerals < cost.minerals || record.gas < (cost.gas ?? 0))) saving = { name: cost.name };
+    if (cost && !saving && (record.minerals < cost.minerals || record.gas < (cost.gas ?? 0))) saving = { name: cost.name, minerals: cost.minerals, gas: cost.gas ?? 0 };
     if (step.build) {
       stwCommand(state, side, { type: "build", building: step.build });
       waiting.push(`${STW_UNITS[item.type].name}: ${STW_BUILDINGS[step.build].name} 건설`);
@@ -570,13 +649,28 @@ function superviseProduction(state, side, memory) {
   record.mixStatus = waiting.length ? waiting : null;
   // 가스를 쓰는 구성 유닛이 있으면 가스 건물을 빈 간헐천마다 짓는다(AI 성향의 빌드가 가스 건물 하나로 버티는 경우).
   const refinery = STW_RACES[record.race].refinery;
-  if (mix.some((item) => STW_UNITS[item.type].gas > 0) && refinery && record.minerals >= STW_BUILDINGS[refinery].minerals + 50 && stwBuildCheck(state, side, refinery).ok) {
+  // 가스가 실제로 모자랄 때만(구성 유닛 하나 값에 못 미칠 때) 짓는다. 처음부터 지으면 일꾼이 가스로 빠져 첫 생산 건물이 늦었다
+  // (드라군 주력이 1분 20초에 가스 건물 둘을 지어 게이트웨이가 3분 10초로 밀리고 가스만 1,100 넘게 쌓였다: 16판 14승 → 4승).
+  const gasCost = Math.max(0, ...mix.map((item) => STW_UNITS[item.type].gas));
+  if (gasCost > 0 && record.gas < gasCost && state.time >= 240 && refinery && record.minerals >= STW_BUILDINGS[refinery].minerals + 50 && stwBuildCheck(state, side, refinery).ok) {
     stwCommand(state, side, { type: "build", building: refinery });
   }
   if (saving) record.mixStatus = [...(record.mixStatus ?? []), `${saving.name} 자원을 모으는 중`];
   // 테크는 한 번만 사면 되므로 구성 유닛 생산보다 먼저다: 모을 동안은 구성 유닛 생산을 모두 쉰다(히드라 주력이 광물을 다 써 럴커 변태를 5분 넘게 못 했다).
-  const available = mix.filter((item) => unitReady(state, side, item.type) && !saving);
-  if (!available.length) return;
+  // 테크 값을 모으는 동안은 생산을 모두 멈추고(AI가 건 라인까지) 빌드 순서의 다른 지출도 기다리게 한다. 기지가 공격받으면 멈추지 않는다.
+  // AI 라인을 그대로 두면 탱크 주력에서 배럭이 해병·메딕·파이어뱃을 계속 뽑아 팩토리·머신 샵을 10분 동안 못 지었다.
+  // 다만 지킬 병력(전투 유닛 인구 MIX_GUARD_SUPPLY 이상)이 없으면 멈추지 않는다: 처음부터 멈추면 탱크 주력이 5분까지 한 기도 없었다.
+  const guardSupply = state.units.filter((unit) => unit.side === side && unit.hp > 0 && STW_UNITS[unit.type].damage && !STW_UNITS[unit.type].worker).reduce((sum, unit) => sum + (STW_UNITS[unit.type].supply || 0.5), 0);
+  if (saving && guardSupply >= MIX_GUARD_SUPPLY && !basesRaided(state, side)) {
+    pauseProduction(state, side);
+    memory.mixSave = { minerals: saving.minerals, gas: saving.gas };
+    return;
+  }
+  const available = mix.filter((item) => unitReady(state, side, item.type));
+  if (!available.length) {
+    memory.mixSave = null;
+    return;
+  }
   const supplyOf = (type) => STW_UNITS[type].supply || 0.5;
   const share = {};
   for (const item of mix) share[item.type] = 0;
@@ -587,11 +681,14 @@ function superviseProduction(state, side, memory) {
   // 캐리어 주력이 플릿 비컨을 갖추고도 한 기도 못 나왔다).
   const neediest = available.reduce((best, item) => (deficit(item) < deficit(best) ? item : best), available[0]);
   const unitCost = STW_UNITS[neediest.type];
-  const short = record.minerals < unitCost.minerals || record.gas < unitCost.gas;
+  // 가스가 모자라서 못 사는 것이면 광물로 다른 유닛을 뽑아도 늦어지지 않으므로 쉬지 않는다(드라군 주력 + 질럿 보조에서
+  // 가스를 기다리는 동안 질럿까지 멈춰 저글링·히드라 러시에 5~6분에 무너졌다: 16판 14승 → 4승).
+  const short = record.minerals < unitCost.minerals && record.gas >= unitCost.gas;
   // 목표 비중을 넉넉히 넘긴 구성 유닛도 쉰다(배럭 셋이 해병만 뽑아 탱크 주력 구성이 해병 47 : 탱크 4가 되었다).
   const counted = Object.values(share).reduce((sum, value) => sum + value, 0);
   const over = (item) => counted >= 10 && deficit(item) > Math.max(1, deficit(neediest)) * 1.5;
   const paused = (item) => item !== neediest && ((short && item.weight < neediest.weight) || over(item));
+  memory.mixSave = short && neediest.weight >= Math.max(...available.map((item) => item.weight)) ? { minerals: unitCost.minerals, gas: unitCost.gas } : null;
   // 광물이 남는데 가장 모자란 구성 유닛의 생산 건물이 적으면 하나 더 짓는다(셋까지, 해처리는 AI의 확장 규칙에 맡긴다).
   const producer = STW_UNITS[neediest.type].from;
   if (record.minerals >= 400 && producer !== "hatchery" && stwOwnBuildings(state, side, producer).length < 3 && stwBuildCheck(state, side, producer).ok) {
@@ -683,6 +780,18 @@ function aiThink(state, side) {
     }
     if (record.gas < gas) reserve.gas = Math.max(reserve.gas, gas);
   };
+  // 감독의 확장 서둘러: 앞마당을 먼저 짓고, 광물이 모자라면 다른 지출(건물·생산)보다 앞서 모은다(일꾼은 계속 뽑는다).
+  const expandOrder = supervised && record.directives?.expandAt !== undefined && !stwNexus(state, side, "natural");
+  // 주력 구성: 가장 모자란 구성 유닛을 광물이 모자라 못 사면 그 값을 먼저 모은다(빌드 순서의 건물·연구도 기다린다).
+  // 캐리어 주력이 플릿 비컨을 갖추고도 광물이 파일런·캐논으로 나가 3분 넘게 한 기도 못 나왔다.
+  if (supervised && memory.mixSave) save(memory.mixSave.minerals, memory.mixSave.gas, true);
+  if (expandOrder) {
+    const result = stwCommand(state, side, { type: "build", building: "expand" });
+    if (!result.ok && /광물/.test(result.reason ?? "")) {
+      save(STW_BUILDINGS[race.base].minerals, 0, true);
+      reserve.expand = true;
+    }
+  }
   // 저그 운영 전환: 저글링 공격이 방어 건물(캐논·벙커·성큰)을 낀 수비에 막히면 4분 동안 앞마당 확장과 드론을 서두른다(macroUntil).
   // 수비적인 상대(앞마당 캐논 빌드)에게 저글링을 거듭 던지는 대신 경제를 따라가 큰 병력으로 친다. 기지가 하나면 드론 상한이 22라 확장이 먼저다.
   // 압박: 우리 진영에 적 전투 병력 3기 이상이 보이거나 건물이 맞은 지 90초 안.
@@ -844,6 +953,11 @@ function aiThink(state, side) {
     // 테크 성향의 핵심 테크는 병력이 안전하면 경계 중에도 올린다(경계가 길면 대표 유닛이 영영 늦었다).
     const allowedInAlert = step.opener || (techStep && safe) || (ffeOpening && (step.build === "forge" || step.build === "expand")) || (step.research ? state.time >= 300 && !reserve.hard : step.build === "expand" ? state.time >= 360 : step.build === race.supply || race.producers.includes(step.build) || STW_BUILDINGS[step.build]?.defense || (ALERT_TECH.has(step.build) && (state.time >= 300 || gasIdle)) || (step.build === race.refinery && !stwOwnBuildings(state, side, race.refinery).length));
     if (alert && !allowedInAlert) {
+      blocked += 1;
+      continue;
+    }
+    // 감독의 확장 서둘러: 앞마당 광물이 모일 때까지 빌드 순서의 다른 건물·연구는 미룬다(인구 건물은 막히면 짓는다: 아래 인구 규칙).
+    if (expandOrder && step.build !== "expand" && reserve.expand) {
       blocked += 1;
       continue;
     }
@@ -1902,6 +2016,11 @@ function manageArmy(state, side, persona, memory, settings, { holdHome = false, 
   const directives = directivesOf(state, side);
   const posture = POSTURE[directives?.posture] ?? POSTURE.balanced;
   const mixed = Boolean(directives?.mix?.length);
+  // 공격 목표: 건물 우선이면 맞아도 건물부터 깬다(일반 경기의 "건물 강제공격"과 같은 설정). 지시가 없으면 손대지 않는다.
+  if (directives?.target) {
+    const focus = directives.target === "buildings" ? "buildings" : "fight";
+    if ((record.focus ?? "fight") !== focus) stwCommand(state, side, { type: "focus", mode: focus });
+  }
   // 기지에 들어온 적에게 지금 힘이 밀리면 하나씩 맞서지 않고 모았다가 함께 친다.
   const muster = musterAtHome(state, side, memory);
   if (muster) {
@@ -1911,7 +2030,14 @@ function manageArmy(state, side, persona, memory, settings, { holdHome = false, 
   // 경계 중이고 앞마당이 없으면 방어 건물 뒤(본진 안쪽, 아군 기준 84)에 모여 싸운다. 방어 건물은 앞줄 가운데(적이 들어오는 길목)에 서므로,
   // 들어온 근접 유닛은 가장 가까운 위협인 방어 건물부터 치고, 병력은 그 뒤에서 쏜다. 앞에 나가 서 있으면 해병·드라군이 질럿에게 먼저 잡힌다.
   const natural = stwNexus(state, side, "natural");
-  if (alert && !natural) {
+  // 감독의 집결 위치: 본진·앞마당·중앙 전진(앞마당 집결지보다 적진 쪽으로 12칸). 앞마당이 없으면 앞마당 대신 본진.
+  if (directives?.rally) {
+    const point = directives.rally === "natural" && !natural ? "main" : directives.rally;
+    if (point === "forward") {
+      const y = stwRallyY(side, "natural", state) + (side === "player" ? -12 : 12);
+      if (record.rally !== y) stwCommand(state, side, { type: "move", y });
+    } else if (record.rally !== point) stwCommand(state, side, { type: "rally", point });
+  } else if (alert && !natural) {
     // 본진 안쪽(방어 건물 뒤, 아군 기준 84). 이동 범위의 뒤쪽 끝(광물 줄 97)까지 물러나면 방어 건물이 놀고 일꾼 곁에서 싸운다.
     const back = HOLD_BACK_Y;
     if (record.rally !== back) stwCommand(state, side, { type: "move", y: back });
