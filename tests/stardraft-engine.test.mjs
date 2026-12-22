@@ -2724,7 +2724,8 @@ test("stardraft air AI personas field their signature flyers and opponents answe
   const games = {
     // 씨앗 1: 원거리 무빙 공격을 넣은 뒤 씨앗 2의 커세어 판은 바이오닉이 대공 건물 전에 끝냈다(1·3·4·5는 대공을 갖춘다).
     corsair: createStardraftGame({ seed: 1, aiSides: ["player", "enemy"], races: { player: "protoss", enemy: "terran" }, personas: { player: "corsair", enemy: "bio" } }),
-    wraith: createStardraftGame({ seed: 1, aiSides: ["player", "enemy"], races: { player: "terran", enemy: "zerg" }, personas: { player: "wraith", enemy: "hydra" } }),
+    // 레이스 판은 씨앗 2: 저그가 테란을 상대로 앞마당을 서두른 뒤 씨앗 1은 스타포트(6분 45초) 직후 9분에 저그가 이겼다.
+    wraith: createStardraftGame({ seed: 2, aiSides: ["player", "enemy"], races: { player: "terran", enemy: "zerg" }, personas: { player: "wraith", enemy: "hydra" } }),
     muta: createStardraftGame({ seed: 1, aiSides: ["player", "enemy"], races: { player: "zerg", enemy: "protoss" }, personas: { player: "muta", enemy: "dragoon" } }),
   };
   const seen = { corsair: new Set(), wraith: new Set(), muta: new Set() };
@@ -5724,4 +5725,18 @@ test("스타드래프트 감독 모드 2단계: 경제·확장·집결·공격 �
   assert.ok(game.sides.player.research.weapons1, "포지부터 지어 공격력 업그레이드를 올린다");
   // 건물 우선: 일반 경기의 건물 강제공격과 같은 설정을 건다.
   assert.equal(game.sides.player.focus, "buildings");
+});
+
+test("스타드래프트 AI: 저그는 테란을 상대로 앞마당을 3분 안에 짓는다(테란이 아니면 빌드 순서대로)", () => {
+  const naturalAt = (enemyRace, persona) => {
+    const game = createStardraftGame({ seed: 9300, difficulty: "hard", aiSides: ["player", "enemy"], races: { player: "zerg", enemy: enemyRace }, personas: { player: persona } });
+    while (game.time < 300 && !stwNexus(game, "player", "natural")) run(game, 1, stwAiThink);
+    return stwNexus(game, "player", "natural") ? Math.round(game.time) : null;
+  };
+  for (const persona of ["hydra", "lurker", "hive"]) {
+    const at = naturalAt("terran", persona);
+    assert.ok(at !== null && at <= 180, `${persona} 대 테란 앞마당 ${at}초`);
+  }
+  // 프로토스 상대 히드라 운영은 빌드 순서의 5분 확장을 그대로 따른다.
+  assert.equal(naturalAt("protoss", "hydra"), null);
 });
