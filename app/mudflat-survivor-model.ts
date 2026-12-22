@@ -136,7 +136,7 @@ export function mudflatSkillDetail(skill: (typeof MUDFLAT_GENERAL_UPGRADES)[numb
   if (skill.id === "fireball") {
     const current = mudflatFireballStats(safeLevel); const next = mudflatFireballStats(nextLevel);
     const volley = (stats: ReturnType<typeof mudflatFireballStats>) => stats.shots === 1 ? "1발" : `${stats.shots}발(${stats.spacing}초 간격)`;
-    return { current: `${current.interval}초마다 ${volley(current)} · 명중 피해 ${current.damage} · 반경 ${current.splash}px 근처도 같은 피해 · 사거리 ${current.range}px`, next: safeLevel >= skill.max ? nextLabel : `${nextLabel}: ${volley(next)} · 피해 ${next.damage}` };
+    return { current: `${current.interval}초마다 ${volley(current)} · 명중 피해 ${current.damage} · 반경 ${current.splash}px 근처도 같은 피해 · 사거리 ${current.range}px · 불구덩이 ${current.pitSeconds}초(${current.pitTickSeconds}초마다 ${current.pitDamage})`, next: safeLevel >= skill.max ? nextLabel : `${nextLabel}: ${volley(next)} · 피해 ${next.damage}` };
   }
   if (skill.id === "flame-burst") {
     const current = mudflatFlameBurstStats(safeLevel); const next = mudflatFlameBurstStats(nextLevel);

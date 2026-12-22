@@ -144,6 +144,7 @@ import {
   mudflatRockLiftStats,
   mudflatSmashStats,
   mudflatFireballStats,
+  mudflatFirePitCanHit,
   mudflatFlameBurstStats,
   mudflatFrostTrailStats,
   mudflatFrostWaveStats,
@@ -1479,12 +1480,30 @@ test("uses an invisible relative-drag joystick for Mudflat Survivor", async () =
   assert.deepEqual(mudflatUpgradeChoices(4, fireOnlyLeft, "normal", Math.random, fireStats).map((choice) => choice.id).sort(), ["fireball", "flame-burst"]);
   assert.deepEqual(mudflatUpgradeChoices(4, fireOnlyLeft, "normal", Math.random, { ...fireStats, hitByShrimp: false }).map((choice) => choice.id), ["fireball"]);
   assert.deepEqual(mudflatUpgradeChoices(4, fireOnlyLeft, "normal", Math.random, { ...fireStats, hitByCrab: false, hitByShrimp: false }), []);
-  // 파이어볼 수치: 0.8초 주기(레벨 무관), 발수 1~6, 간격 0·0.4·0.2·0.1·0.1·0.1초, 피해 10~60, 속도 240·사거리 260·명중 반경 40·흔들림 14px.
-  assert.deepEqual(mudflatFireballStats(0), { interval: Infinity, shots: 0, spacing: 0, damage: 0, speed: 0, range: 0, splash: 0, wobble: 0, wobblePeriod: 1, sectorHalfAngle: 0 });
+  // 파이어볼 수치: 0.8초 주기(레벨 무관), 발수 1~6, 간격 0·0.4·0.2·0.1·0.1·0.1초, 피해 10~60, 속도 240·사거리 300(고정)·명중 반경 40·흔들림 14px.
+  assert.deepEqual(mudflatFireballStats(0), { interval: Infinity, shots: 0, spacing: 0, damage: 0, speed: 0, range: 0, splash: 0, wobble: 0, wobblePeriod: 1, sectorHalfAngle: 0, pitSeconds: 0, pitTickSeconds: .5, pitRadius: 0, pitDamage: 0 });
   assert.deepEqual([1, 2, 3, 4, 5, 6].map((level) => mudflatFireballStats(level).shots), [1, 2, 3, 4, 5, 6]);
   assert.deepEqual([1, 2, 3, 4, 5, 6].map((level) => mudflatFireballStats(level).spacing), [0, .4, .2, .1, .1, .1]);
   assert.deepEqual([1, 2, 3, 4, 5, 6].map((level) => mudflatFireballStats(level).damage), [10, 20, 30, 40, 50, 60]);
-  assert.deepEqual(mudflatFireballStats(3), { interval: .8, shots: 3, spacing: .2, damage: 30, speed: 240, range: 260, splash: 40, wobble: 14, wobblePeriod: .35, sectorHalfAngle: Math.PI / 4 });
+  assert.deepEqual(mudflatFireballStats(3), { interval: .8, shots: 3, spacing: .2, damage: 30, speed: 240, range: 300, splash: 40, wobble: 14, wobblePeriod: .35, sectorHalfAngle: Math.PI / 4, pitSeconds: 1, pitTickSeconds: .5, pitRadius: 40, pitDamage: 10 });
+  // 불구덩이: 터진 자리와 사거리가 다한 자리에 1초 남아 0.5초마다 명중 피해의 1/3. 겹쳐도 한 해산물은 0.5초에 한 번만 맞는다.
+  assert.deepEqual([1, 2, 3, 4, 5, 6].map((level) => mudflatFireballStats(level).pitDamage), [3.3, 6.7, 10, 13.3, 16.7, 20]);
+  assert.ok([1, 2, 3, 4, 5, 6].every((level) => mudflatFireballStats(level).range === 300), "사거리는 레벨·화면 크기와 무관하다");
+  assert.equal(mudflatFirePitCanHit(undefined, 10), true);
+  assert.equal(mudflatFirePitCanHit(10, 10.2), false);
+  assert.equal(mudflatFirePitCanHit(10, 10.5), true);
+  assert.equal(mudflatFirePitCanHit(10, 10.4995), true);
+  // 대왕 박하지의 파이어볼은 사거리 260을 그대로 쓰고 불구덩이를 남기지 않는다.
+  assert.equal(mudflatBossSkillStats(8).fireball.range, 260);
+  {
+    const fireSource = await readFile(new URL("../app/mudflat-survivor-game.tsx", import.meta.url), "utf8");
+    assert.match(fireSource, /if \(ball\.age >= ball\.life\) \{ leaveFirePit\(ball\); exploded\.push\(ball\); continue; \}/);
+    assert.match(fireSource, /if \(hit\) \{\s*leaveFirePit\(ball\);/);
+    assert.match(fireSource, /while \(runtime\.firePits\.length > FIRE_PIT_LIMIT\) runtime\.firePits\.shift\(\);/);
+    assert.match(fireSource, /if \(!mudflatFirePitCanHit\(firePitHitAt\.get\(creature\.id\), runtime\.elapsed, pitTick\)\) continue;\s*firePitHitAt\.set\(creature\.id, runtime\.elapsed\);\s*damageCreature\(creature, pit\.damage, \.1\);/);
+    assert.match(fireSource, /life: cast\.range \/ fire\.speed, damage: cast\.damage/);
+    assert.doesNotMatch(fireSource, /bossFireballs[^\n]*leaveFirePit/);
+  }
   assert.ok([1, 2, 3, 4, 5, 6].every((level) => { const stats = mudflatFireballStats(level); return (stats.shots - 1) * stats.spacing < stats.interval; }), "한 묶음은 다음 주기 전에 다 쏜다");
   // 화염 방사 수치: 5초 주기, 4·5·6·7·8·8방향, 피해 100(Lv.6 150), 길이 340·폭 68, 0.7초 뻗고 1초 유지, 발동 확인 반경 340.
   assert.deepEqual(mudflatFlameBurstStats(0), { interval: Infinity, rays: 0, damage: 0, length: 0, width: 0, sweepSeconds: 0, holdSeconds: 0, checkRadius: 0 });
@@ -1665,7 +1684,7 @@ test("uses an invisible relative-drag joystick for Mudflat Survivor", async () =
   assert.deepEqual([bossStats.cooldown, bossStats.firstDelay, bossStats.engageRange], [4, 2, 460]);
   assert.deepEqual(bossStats.charge, { windup: .6, duration: .55, speed: 420 });
   assert.deepEqual(bossStats.jump, { windup: .4, air: .7, radius: 80, height: 90, damage: 30 });
-  assert.deepEqual(bossStats.fireball, { windup: .5, level: 5, damage: 16, spread: Math.PI / 18 });
+  assert.deepEqual(bossStats.fireball, { windup: .5, level: 5, range: 260, damage: 16, spread: Math.PI / 18 });
   assert.deepEqual(bossStats.claw, { windup: .4, speed: 320, range: 300, radius: 18, damage: 50 });
   assert.deepEqual(bossStats.summon, { windup: .8, count: 4, distance: 70 });
   assert.deepEqual([mudflatBossSkillStats(3).jump.damage, mudflatBossSkillStats(3).fireball.damage, mudflatBossSkillStats(3).claw.damage], [20, 11, 25]);

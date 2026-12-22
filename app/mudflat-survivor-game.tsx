@@ -167,6 +167,7 @@ import {
   mudflatRockLiftStats,
   mudflatSmashStats,
   mudflatFireballStats,
+  mudflatFirePitCanHit,
   mudflatFlameBurstStats,
   mudflatNewUnlocks,
   mudflatHitFamily,
@@ -216,6 +217,8 @@ type Projectile = Point & { id: number; vx: number; vy: number; damage: number; 
 type Harpoon = Point & { id: number; vx: number; vy: number; damage: number; distance: number; maxDistance: number; angle: number; hitIds: Set<number> };
 // 파이어볼: 흔들리며 날아가는 불덩이. baseAngle 기준 수직 방향으로 사인 흔들림을 더한다.
 type Fireball = Point & { id: number; vx: number; vy: number; age: number; life: number; damage: number; splash: number; wobblePhase: number; baseAngle: number };
+// 파이어볼 불구덩이: 불덩이가 터지거나 사거리를 다한 자리에 남아 tickClock이 0이 될 때마다 안의 해산물에 damage를 준다.
+type FirePit = Point & { id: number; radius: number; age: number; life: number; damage: number; tickClock: number };
 // 화염 방사 불줄기 연출(피해는 발동 순간에 적용). 0.35초 뻗고 0.5초에 사라진다.
 // 화염 방사 불줄기: 캐릭터 위치를 따라다니고 바라보는 방향 + offset으로 돈다. castId는 발동 식별값(한 발동에 생물마다 한 번만 피해).
 type FlameRay = Point & { id: number; angle: number; age: number; length: number; width: number; offset?: number; castId?: number; damage?: number };
@@ -252,6 +255,7 @@ type FirstMoveGuide = {
 };
 
 const ACTION_PROGRESS_RING_RADIUS = 18;
+const FIRE_PIT_LIMIT = 24;
 const BASE_CAMP = { x: 0, y: 250 };
 const BASE_CAMP_RADIUS = 92;
 const BASE_CAMP_STAGE_ONE_WIDTH_MULTIPLIER = 5;
@@ -287,7 +291,7 @@ type Runtime = {
   seed: number; rngState: number;
   lumiMotion: ReturnType<typeof createLumiMotion>;
   elapsed: number; tutorialElapsed: number; firstMoveGuide: FirstMoveGuide | null; player: Point & { hp: number; maxHp: number; baseMaxHp: number; speed: number; damageCooldown: number; facing: number; stride: number; walking: boolean };
-  creatures: Creature[]; pickups: Pickup[]; projectiles: Projectile[]; harpoons: Harpoon[]; fireballs: Fireball[]; flameRays: FlameRay[]; frostPatches: FrostPatch[]; frostWaves: FrostWave[]; lightningArcs: LightningArc[]; thunderbolts: Thunderbolt[]; bossFireballs: Fireball[]; bossClaws: BossClaw[]; netSlams: NetSlamEffect[]; castNets: CastNetEffect[]; rocks: Rock[]; clamHoles: ClamHole[]; hoeBots: HoeBot[]; clamReveals: ClamReveal[]; mudPrints: MudPrint[]; levels: CountMap; skillInventory: CountMap; activeSkills: string[]; equipment: CountMap; basket: CountMap;
+  creatures: Creature[]; pickups: Pickup[]; projectiles: Projectile[]; harpoons: Harpoon[]; fireballs: Fireball[]; firePits: FirePit[]; flameRays: FlameRay[]; frostPatches: FrostPatch[]; frostWaves: FrostWave[]; lightningArcs: LightningArc[]; thunderbolts: Thunderbolt[]; bossFireballs: Fireball[]; bossClaws: BossClaw[]; netSlams: NetSlamEffect[]; castNets: CastNetEffect[]; rocks: Rock[]; clamHoles: ClamHole[]; hoeBots: HoeBot[]; clamReveals: ClamReveal[]; mudPrints: MudPrint[]; levels: CountMap; skillInventory: CountMap; activeSkills: string[]; equipment: CountMap; basket: CountMap;
   bursts: Burst[]; floatTexts: FloatText[];
   xpCollectLife: number;
   level: number; xp: number; nextXp: number; caught: number; catchScore: number; bossCaught: boolean;
@@ -496,7 +500,7 @@ function makeRuntime(campaign: Campaign, seed = createMudflatSeed()): Runtime {
     mode: campaign.mode, stage: campaign.stage, seed: normalizedSeed, rngState: normalizedSeed, lumiMotion: createLumiMotion(),
     xpCollectLife: 0,
     elapsed: 0, tutorialElapsed: 0, firstMoveGuide, player: { x: 0, y: 0, hp: Math.min(campaign.hp, stats.maxHp), maxHp: stats.maxHp, baseMaxHp: campaign.baseMaxHp, speed: 155, damageCooldown: 0, facing: 0, stride: 0, walking: false },
-    creatures: [], pickups: [], projectiles: [], harpoons: [], fireballs: [], flameRays: [], frostPatches: [], frostWaves: [], lightningArcs: [], thunderbolts: [], bossFireballs: [], bossClaws: [], netSlams: [], castNets: [], rocks: [], clamHoles: [], hoeBots: [], clamReveals: [], mudPrints: [], bursts: [], floatTexts: [], levels: activeLevels, skillInventory, activeSkills, equipment: { ...campaign.equipment }, basket: {}, level: campaign.level, xp: campaign.xp, nextXp: campaign.nextXp,
+    creatures: [], pickups: [], projectiles: [], harpoons: [], fireballs: [], firePits: [], flameRays: [], frostPatches: [], frostWaves: [], lightningArcs: [], thunderbolts: [], bossFireballs: [], bossClaws: [], netSlams: [], castNets: [], rocks: [], clamHoles: [], hoeBots: [], clamReveals: [], mudPrints: [], bursts: [], floatTexts: [], levels: activeLevels, skillInventory, activeSkills, equipment: { ...campaign.equipment }, basket: {}, level: campaign.level, xp: campaign.xp, nextXp: campaign.nextXp,
     caught: 0, catchScore: 0, bossCaught: false, gemsCollected: Math.max(0, Math.floor(campaign.gemsCollected ?? 0)), digsCompleted: Math.max(0, Math.floor(campaign.digsCompleted ?? 0)), lateRockFlips: Math.max(0, Math.floor(campaign.lateRockFlips ?? 0)), hitByCrab: campaign.hitByCrab === true, hitByShrimp: campaign.hitByShrimp === true, hitByRock: campaign.hitByRock === true, hitByTide: campaign.hitByTide === true, hitByMosquito: campaign.hitByMosquito === true, hitByPufferfish: campaign.hitByPufferfish === true, rockLiftClock: 3, rockLiftEffect: 0, smashClock: 0, smashEffect: 0, smashAngle: 0, smashCastId: 0, fireballClock: 0, fireballQueue: 0, fireballSpacingClock: 0, flameBurstClock: 0, frostTrailClock: 0, frostTickClock: 0, frostWaveClock: 0, chainLightningClock: 0, thunderboltClock: 0, guardBasketPullClock: 0, guardBasketCharges: 1, guardBasketRechargeClock: 0, guardBasketFlashLife: 0, guardBasketInvulnerable: 0, bossSpawned: false, bossSpawnAt: MUDFLAT_BOSS_SPAWN_SECONDS, openingWaveRemaining: mudflatOpeningWaveCount(campaign.stage, campaign.mode), spawnClock: 0,
     pufferEventClock: campaign.stage >= 3 ? 18 : -1, crabRushClock: campaign.stage >= 4 ? 26 : -1,
     mudZombieClock: campaign.stage >= 6 ? 52 : -1, mudZombieTriggered: false,
@@ -1761,6 +1765,27 @@ function drawHoeBot(context: CanvasRenderingContext2D, x: number, y: number, pha
 }
 
 // 파이어볼: 주황 불덩이와 노란 심지, 뒤로 흔들리는 꼬리 3개, 옅은 빛무리.
+// 불구덩이: 그을린 바닥 위에 주황 불길이 일렁인다. 0.15초 동안 번지고 마지막 0.3초 동안 꺼진다.
+function drawFirePit(context: CanvasRenderingContext2D, x: number, y: number, radius: number, age: number, life: number, time: number) {
+  const fade = Math.min(1, age / .15) * Math.min(1, Math.max(0, (life - age) / .3));
+  const flicker = Math.sin(time * 22 + x * .05);
+  context.save(); context.translate(x, y);
+  context.globalAlpha = .34 * fade; context.fillStyle = "#3a1c10";
+  context.beginPath(); context.ellipse(0, 0, radius, radius * .72, 0, 0, Math.PI * 2); context.fill();
+  context.globalAlpha = .5 * fade; context.fillStyle = "#ff7a2a";
+  context.beginPath(); context.ellipse(0, 0, radius * (.78 + flicker * .04), radius * .72 * (.78 + flicker * .04), 0, 0, Math.PI * 2); context.fill();
+  context.globalAlpha = .62 * fade; context.fillStyle = "#ffc45c";
+  context.beginPath(); context.ellipse(0, 0, radius * (.42 - flicker * .05), radius * .72 * (.42 - flicker * .05), 0, 0, Math.PI * 2); context.fill();
+  context.globalAlpha = .85 * fade; context.fillStyle = "#ffe08a";
+  for (let index = 0; index < 5; index += 1) {
+    const angle = index * Math.PI * 2 / 5 + x * .01;
+    const reach = radius * .5; const lick = 7 + Math.sin(time * 16 + index * 1.9) * 3;
+    const baseX = Math.cos(angle) * reach; const baseY = Math.sin(angle) * reach * .72;
+    context.beginPath(); context.moveTo(baseX - 4, baseY); context.quadraticCurveTo(baseX, baseY - lick * 2, baseX + 4, baseY); context.fill();
+  }
+  context.restore();
+}
+
 function drawFireball(context: CanvasRenderingContext2D, x: number, y: number, angle: number, age: number, time: number) {
   const flicker = Math.sin(time * 40 + age * 7);
   context.save(); context.translate(x, y); context.rotate(angle);
@@ -3258,7 +3283,7 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
 
     // 대왕 박하지 기술(일반 모드, 3단계부터). 기술 사이 4초를 쉬고, 플레이어가 460px 안에 있을 때 직전과 다른 기술을 저장 난수로 고른다.
     // 돌진: 0.6초 준비 뒤 플레이어 방향으로 0.55초 동안 420px/s. 점프: 0.4초 준비 때 플레이어 자리를 찍고 0.7초 공중(접촉 없음), 착지 반경 80px 피해.
-    // 파이어볼: 플레이어 Lv.5 수치(5발·0.1초 간격·속도 240·사거리 260)로 플레이어 쪽에 ±10° 흩뿌림. 집게발: 300px 왕복 부메랑. 소환: 둘레 70px에 돌진 복어 4마리.
+    // 파이어볼: 플레이어 Lv.5 수치(5발·0.1초 간격·속도 240)와 보스 전용 사거리 260으로 플레이어 쪽에 ±10° 흩뿌림. 집게발: 300px 왕복 부메랑. 소환: 둘레 70px에 돌진 복어 4마리.
     const bossSkillIds = runtime.mode === "normal" ? mudflatBossSkills(runtime.stage) : [];
     const bossStats = mudflatBossSkillStats(runtime.stage);
     const bossAirborne = (creature: Creature) => creature.bossSkill === "jump" && (creature.bossSkillPhase ?? 0) >= bossStats.jump.windup;
@@ -3316,7 +3341,7 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
         for (let shot = 0; shot < fire.shots; shot += 1) {
           if (!crossed(cast.windup + shot * fire.spacing)) continue;
           const angle = Math.atan2(playerDy, playerDx) + (runtimeRandom(runtime) - .5) * 2 * cast.spread;
-          runtime.bossFireballs.push({ id: sequenceRef.current++, x: creature.x + Math.cos(angle) * creature.size * .6, y: creature.y + Math.sin(angle) * creature.size * .6, vx: Math.cos(angle) * fire.speed, vy: Math.sin(angle) * fire.speed, age: 0, life: fire.range / fire.speed, damage: cast.damage, splash: fire.splash, wobblePhase: runtimeRandom(runtime) * Math.PI * 2, baseAngle: angle });
+          runtime.bossFireballs.push({ id: sequenceRef.current++, x: creature.x + Math.cos(angle) * creature.size * .6, y: creature.y + Math.sin(angle) * creature.size * .6, vx: Math.cos(angle) * fire.speed, vy: Math.sin(angle) * fire.speed, age: 0, life: cast.range / fire.speed, damage: cast.damage, splash: fire.splash, wobblePhase: runtimeRandom(runtime) * Math.PI * 2, baseAngle: angle });
         }
         if (phase >= cast.windup + fire.shots * fire.spacing + .3) finish();
         return true;
@@ -3729,6 +3754,8 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
       }
     };
 
+    // 불구덩이 중복 피해 방지용: 해산물 id → 마지막으로 불구덩이 피해를 받은 원정 시각. 구덩이가 모두 꺼지면 비운다.
+    const firePitHitAt = new Map<number, number>();
     const update = (dt: number, width: number, height: number) => {
       // 같이 하기에서는 한 사람이 멈춰도 세상이 멈추지 않는다. 기술 선택·일시정지 중에는 내 캐릭터만 멈추고 피해를 받지 않는다(coopHold).
       const coop = coopRef.current;
@@ -4456,6 +4483,10 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
       // 파이어볼 비행: 사인 흔들림을 더해 날아가다 처음 닿은 해산물 반경 splash 안에 같은 피해를 주고 터진다.
       if (runtime.fireballs.length > 0) {
         const fire = mudflatFireballStats(Math.max(1, runtime.levels.fireball ?? 0));
+        const leaveFirePit = (ball: Fireball) => {
+          runtime.firePits.push({ id: sequenceRef.current++, x: ball.x, y: ball.y, radius: fire.pitRadius, age: 0, life: fire.pitSeconds, damage: Math.round(ball.damage * 100 / 3) / 100, tickClock: fire.pitTickSeconds });
+          while (runtime.firePits.length > FIRE_PIT_LIMIT) runtime.firePits.shift();
+        };
         const exploded: Fireball[] = [];
         for (const ball of runtime.fireballs) {
           const previousWobble = Math.sin(ball.wobblePhase + ball.age / fire.wobblePeriod * Math.PI * 2) * fire.wobble;
@@ -4463,9 +4494,11 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
           const wobble = Math.sin(ball.wobblePhase + ball.age / fire.wobblePeriod * Math.PI * 2) * fire.wobble;
           const perpX = -Math.sin(ball.baseAngle); const perpY = Math.cos(ball.baseAngle);
           ball.x += ball.vx * dt + perpX * (wobble - previousWobble); ball.y += ball.vy * dt + perpY * (wobble - previousWobble);
-          if (ball.age >= ball.life) { exploded.push(ball); continue; }
+          // 사거리를 다한 불덩이도 그 자리에 불구덩이를 남긴다.
+          if (ball.age >= ball.life) { leaveFirePit(ball); exploded.push(ball); continue; }
           const hit = runtime.creatures.find((creature) => creature.hp > 0 && isCreatureRevealed(creature) && Math.hypot(creature.x - ball.x, creature.y - ball.y) <= creature.size + 8);
           if (hit) {
+            leaveFirePit(ball);
             for (const creature of runtime.creatures) {
               if (creature.hp > 0 && isCreatureRevealed(creature) && Math.hypot(creature.x - ball.x, creature.y - ball.y) <= ball.splash + creature.size) damageCreature(creature, ball.damage, .16);
             }
@@ -4475,6 +4508,22 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
         }
         if (exploded.length > 0) runtime.fireballs = runtime.fireballs.filter((ball) => !exploded.includes(ball));
       }
+      // 불구덩이: 구덩이마다 0.5초에 한 번 안의 해산물에 피해를 준다. 구덩이가 겹쳐도 한 해산물은 0.5초에 한 번만 맞는다.
+      if (runtime.firePits.length > 0) {
+        const pitTick = mudflatFireballStats(1).pitTickSeconds;
+        for (const pit of runtime.firePits) {
+          pit.age += dt; pit.tickClock -= dt;
+          if (pit.tickClock > 0) continue;
+          pit.tickClock += pitTick;
+          for (const creature of runtime.creatures) {
+            if (creature.hp <= 0 || !isCreatureRevealed(creature) || Math.hypot(creature.x - pit.x, creature.y - pit.y) > pit.radius + creature.size) continue;
+            if (!mudflatFirePitCanHit(firePitHitAt.get(creature.id), runtime.elapsed, pitTick)) continue;
+            firePitHitAt.set(creature.id, runtime.elapsed);
+            damageCreature(creature, pit.damage, .1);
+          }
+        }
+        runtime.firePits = runtime.firePits.filter((pit) => pit.age < pit.life);
+      } else if (firePitHitAt.size > 0) firePitHitAt.clear();
       // 화염 방사 불줄기: 캐릭터를 따라 움직이고 바라보는 방향으로 돌며, 뻗은 길이 안에 들어온 해산물에 발동당 한 번씩 피해를 준다.
       if (runtime.flameRays.length > 0) {
         const flame = mudflatFlameBurstStats(Math.max(1, runtime.levels["flame-burst"] ?? 0));
@@ -5151,6 +5200,10 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
         drawFallingRockTarget(context, screenPoint(falling), falling);
       }
 
+      for (const pit of runtime.firePits) {
+        const point = screenPoint(pit); if (point.x < -60 || point.y < -60 || point.x > width + 60 || point.y > height + 60) continue;
+        drawFirePit(context, point.x, point.y, pit.radius, pit.age, pit.life, actionTime);
+      }
       for (const patch of runtime.frostPatches) {
         const point = screenPoint(patch); if (point.x < -70 || point.y < -70 || point.x > width + 70 || point.y > height + 70) continue;
         drawFrostPatch(context, point.x, point.y, patch.radius, patch.age, patch.life, actionTime);

@@ -121,6 +121,8 @@ const SKILL_ROWS = {
     row("피해", (level) => mudflatFireballStats(level).damage),
     row("폭발 반경(px)", (level) => mudflatFireballStats(level).splash),
     row("사거리(px)", (level) => mudflatFireballStats(level).range),
+    row("불구덩이 지속(초)", (level) => mudflatFireballStats(level).pitSeconds),
+    row("불구덩이 틱 피해", (level) => mudflatFireballStats(level).pitDamage),
   ],
   "flame-burst": () => [
     row("주기(초)", (level) => mudflatFlameBurstStats(level).interval, true),

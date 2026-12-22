@@ -32,7 +32,7 @@ const ENTITY_FIELDS = {
   creatures: "hp maxHp speed size xp score saltHit hitFlash phase age movementAngle movementClock",
   pickups: "xp age visualX visualY fromX fromY pullTime pullDuration", projectiles: "vx vy damage life",
   harpoons: "vx vy damage distance maxDistance angle",
-  fireballs: "vx vy age life damage splash wobblePhase baseAngle", flameRays: "angle age length width",
+  fireballs: "vx vy age life damage splash wobblePhase baseAngle", firePits: "radius age life damage tickClock", flameRays: "angle age length width",
   frostPatches: "radius age life", frostWaves: "age radius",
   lightningArcs: "tx ty age", thunderbolts: "targetId age strikes struck nextStrikeAt lastStrikeAt damage splash splashRatio warnSeconds",
   bossFireballs: "vx vy age life damage splash wobblePhase baseAngle", bossClaws: "bossId originX originY angle distance maxDistance phase damage hitPass spin",
@@ -147,6 +147,8 @@ export function decodeMudflatRun(serialized, makeRuntime) {
     if (!Array.isArray(runtime.bossFireballs)) runtime.bossFireballs = [];
     if (!Array.isArray(runtime.bossClaws)) runtime.bossClaws = [];
     if (!finite(runtime.bossSpawnAt)) runtime.bossSpawnAt = runtimeTemplate.bossSpawnAt;
+    // 파이어볼 불구덩이도 뒤에 추가됐다.
+    if (!Array.isArray(runtime.firePits)) runtime.firePits = [];
     // 빙결 계열도 뒤에 추가됐다.
     if (!Array.isArray(runtime.frostPatches)) runtime.frostPatches = [];
     if (!Array.isArray(runtime.frostWaves)) runtime.frostWaves = [];

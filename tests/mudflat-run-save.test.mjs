@@ -203,12 +203,17 @@ test("live save keeps fireballs, flame rays and fire timers, and backfills older
   const { campaign, runtime } = fixture("normal");
   runtime.fireballs.push({ id: 41, x: 10, y: 20, vx: 170, vy: -170, age: .3, life: 1.08, damage: 60, splash: 40, wobblePhase: 1.1, baseAngle: -.78 });
   runtime.flameRays.push({ id: 42, x: 0, y: 0, angle: 1.2, age: .1, length: 340, width: 34, offset: .4, castId: 40, damage: 150 });
+  runtime.firePits.push({ id: 44, x: 120, y: -30, radius: 40, age: .3, life: 1, damage: 20, tickClock: .2 });
   runtime.creatures[0].flameCastId = 40;
   Object.assign(runtime, { fireballClock: .6, fireballQueue: 2, fireballSpacingClock: .05, flameBurstClock: 3.2, hitByCrab: true, hitByShrimp: false });
   const restored = decodeMudflatRun(encodeMudflatRun(campaign, runtime), makeRuntime);
   assert.ok(restored);
   assert.deepEqual(restored.runtime.fireballs, runtime.fireballs);
+  assert.deepEqual(restored.runtime.firePits, runtime.firePits);
   assert.deepEqual(restored.runtime.flameRays, runtime.flameRays);
+  const brokenPit = JSON.parse(encodeMudflatRun(campaign, runtime));
+  brokenPit.runtime.firePits[0].tickClock = "soon";
+  assert.equal(decodeMudflatRun(JSON.stringify(brokenPit), makeRuntime), null);
   assert.equal(restored.runtime.creatures[0].flameCastId, 40);
   // 예전 저장의 불줄기(따라다니기 항목 없음)도 그대로 읽힌다.
   const olderRay = JSON.parse(encodeMudflatRun(campaign, runtime));
@@ -224,11 +229,12 @@ test("live save keeps fireballs, flame rays and fire timers, and backfills older
   assert.equal(restored.campaign.hitByShrimp, false);
   assert.ok(restored.nextSequence > 42);
   const legacy = JSON.parse(encodeMudflatRun(campaign, fixture("normal").runtime));
-  for (const key of ["fireballs", "flameRays", "fireballClock", "fireballQueue", "fireballSpacingClock", "flameBurstClock", "hitByCrab", "hitByShrimp"]) delete legacy.runtime[key];
+  for (const key of ["fireballs", "firePits", "flameRays", "fireballClock", "fireballQueue", "fireballSpacingClock", "flameBurstClock", "hitByCrab", "hitByShrimp"]) delete legacy.runtime[key];
   delete legacy.campaign.hitByCrab; delete legacy.campaign.hitByShrimp;
   const legacyRestored = decodeMudflatRun(JSON.stringify(legacy), makeRuntime);
   assert.ok(legacyRestored);
   assert.deepEqual(legacyRestored.runtime.fireballs, []);
+  assert.deepEqual(legacyRestored.runtime.firePits, []);
   assert.deepEqual(legacyRestored.runtime.flameRays, []);
   assert.equal(legacyRestored.runtime.fireballQueue, 0);
   assert.equal(legacyRestored.runtime.hitByCrab, false);

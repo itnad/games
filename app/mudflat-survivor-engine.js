@@ -199,7 +199,7 @@ export const MUDFLAT_GENERAL_UPGRADES = [
   { id: "hoe-bot", icon: "⚙", name: "호미봇", description: "호미 모양 로봇이 따라다니며 가까운 조개 구멍을 찾아 대신 파냅니다. 조개 등급은 호미질 레벨을 따릅니다.", max: 6, advanced: true, requiredDigs: 100 },
   { id: "rock-lift", icon: "⌾", name: "건곤대나이", description: "갯벌을 들썩여 가까운 바위를 띄웠다 떨어뜨립니다. 떨어진 자리의 해산물이 피해를 입고 바위는 사라지며, 바위 밑 발견물은 돌뒤집개 레벨을 따릅니다.", max: 6, advanced: true, requiredStage: 5, requiredRockFlips: 3 },
   { id: "smash", icon: "✊", name: "뻘권", description: "조작 방향으로 한 걸음 내디디며 주먹을 내질러 앞의 해산물에 피해를 주고 멀리 밀쳐 냅니다. 바위에 부딪히면 추가 피해, Lv.5부터는 날아가다 부딪힌 해산물도 함께 밀립니다.", max: 6, advanced: true, requiredLevel3Skills: 4 },
-  { id: "fireball", icon: "☄", name: "파이어볼", description: "0.8초마다 제멋대로 흔들리며 날아가는 불덩이를 쏩니다. 처음 맞은 해산물과 그 근처에 피해를 주고, 레벨이 오르면 한 번에 더 많이 쏩니다.", max: 6, advanced: true, requiredSelectableSkills: 6, requiredSelectableLevel: 1, requiredHitFamily: "crab" },
+  { id: "fireball", icon: "☄", name: "파이어볼", description: "0.8초마다 제멋대로 흔들리며 날아가는 불덩이를 쏩니다. 처음 맞은 해산물과 그 근처에 피해를 주고, 터지거나 사거리가 다한 자리에 1초 동안 불구덩이를 남깁니다. 레벨이 오르면 한 번에 더 많이 쏩니다.", max: 6, advanced: true, requiredSelectableSkills: 6, requiredSelectableLevel: 1, requiredHitFamily: "crab" },
   { id: "flame-burst", icon: "♨", name: "화염 방사", description: "5초마다 바라보는 방향을 시작으로 사방에 불줄기를 뿜어 닿는 모든 해산물에 큰 피해를 줍니다.", max: 6, advanced: true, requiredSelectableSkills: 5, requiredSelectableLevel: 2, requiredHitFamily: "shrimp" },
   { id: "frost-trail", icon: "❄", name: "서리 발자국", description: "지나간 자리에 서리 바닥을 남깁니다. 바닥 위의 해산물은 느려지고 조금씩 얼어붙는 피해를 받습니다.", max: 6, advanced: true, requiredSelectableSkills: 5, requiredSelectableLevel: 1, requiredHitFamily: "rock" },
   { id: "frost-wave", icon: "❆", name: "빙결 파동", description: "주위에 냉기 고리를 퍼뜨려 닿는 모든 해산물에 피해를 주고 느리게 합니다. Lv.6은 잠시 얼립니다.", max: 6, advanced: true, requiredSelectableSkills: 4, requiredSelectableLevel: 3, requiredHitFamily: "tide" },
@@ -581,21 +581,32 @@ export function mudflatSmashStats(level = 0) {
 
 // 파이어볼 수치. 0.8초마다(레벨과 무관) 한 묶음(shots발)을 spacing 간격으로 쏜다. Lv.6 묶음(6발 × 0.1초)도 0.8초 안에 끝난다. 불덩이는 speed로 range까지
 // 날아가며 좌우로 wobble px 흔들리고, 처음 맞은 해산물 반경 splash 안에 같은 피해를 준다.
+// 빗나간 불덩이도 쓸모가 있도록, 터진 자리나 사거리가 다한 자리에 반경 pitRadius 불구덩이가 pitSeconds 동안 남아
+// pitTickSeconds마다 pitDamage(명중 피해의 1/3)를 준다. 사거리는 화면 크기와 무관한 고정값이라 기기마다 같다.
 export function mudflatFireballStats(level = 0) {
   const safeLevel = mudflatSafeLevel(level);
-  if (!safeLevel) return { interval: Infinity, shots: 0, spacing: 0, damage: 0, speed: 0, range: 0, splash: 0, wobble: 0, wobblePeriod: 1, sectorHalfAngle: 0 };
+  if (!safeLevel) return { interval: Infinity, shots: 0, spacing: 0, damage: 0, speed: 0, range: 0, splash: 0, wobble: 0, wobblePeriod: 1, sectorHalfAngle: 0, pitSeconds: 0, pitTickSeconds: .5, pitRadius: 0, pitDamage: 0 };
   return {
     interval: .8,
     shots: safeLevel,
     spacing: [0, .4, .2, .1, .1, .1][safeLevel - 1],
     damage: safeLevel * 10,
     speed: 240,
-    range: 260,
+    range: 300,
     splash: 40,
     wobble: 14,
     wobblePeriod: .35,
     sectorHalfAngle: Math.PI / 4,
+    pitSeconds: 1,
+    pitTickSeconds: .5,
+    pitRadius: 40,
+    pitDamage: Math.round(safeLevel * 100 / 3) / 10,
   };
+}
+
+// 불구덩이는 겹쳐도 한 해산물에 pitTickSeconds마다 한 번만 피해를 준다. lastHitAt은 그 해산물이 마지막으로 불구덩이 피해를 받은 시각.
+export function mudflatFirePitCanHit(lastHitAt, now, tickSeconds = .5) {
+  return !Number.isFinite(lastHitAt) || now - lastHitAt >= tickSeconds - .001;
 }
 
 // 화염 방사 수치. interval마다 바라보는 방향을 첫 줄기로 rays방향에 길이 length·폭 width 불줄기를
@@ -720,7 +731,7 @@ export function mudflatBossSkillStats(stage = 1) {
     cooldown: 4, firstDelay: 2, engageRange: 460,
     charge: { windup: .6, duration: .55, speed: 420 },
     jump: { windup: .4, air: .7, radius: 80, height: 90, damage: 14 + safeStage * 2 },
-    fireball: { windup: .5, level: 5, damage: 8 + safeStage, spread: Math.PI / 18 },
+    fireball: { windup: .5, level: 5, range: 260, damage: 8 + safeStage, spread: Math.PI / 18 },
     claw: { windup: .4, speed: 320, range: 300, radius: 18, damage: 10 + safeStage * 5 },
     summon: { windup: .8, count: 4, distance: 70 },
   };
