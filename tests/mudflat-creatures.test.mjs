@@ -16,8 +16,11 @@ const shrimp = (overrides = {}) => ({ id: 1, type: "shrimp", hp: 5, maxHp: 5, mo
 test("생물 상한은 240마리이고 게임 루프는 엔진 상수로만 센다", () => {
   assert.equal(MUDFLAT_CREATURE_LIMIT, 240);
   assert.equal(MUDFLAT_SWARM_CREATURE_LIMIT, 225);
-  assert.match(game, /runtime\.spawnClock <= 0 && runtime\.creatures\.length < MUDFLAT_CREATURE_LIMIT\)/);
-  assert.match(game, /runtime\.swarmClock <= 0 && runtime\.creatures\.length < MUDFLAT_SWARM_CREATURE_LIMIT\)/);
+  // 혼자 할 때는 전체 생물 수를 그대로 세고, 같이 하기에서는 내가 맡은 생물만 인원에 맞춰 센다(creatureLoad).
+  assert.match(game, /let creatureLoad = runtime\.creatures\.length;/);
+  assert.match(game, /creatureLoad = mudflatCoopCreatureLoad\(ownedCreatures, coop\.playerCount\(\)\);/);
+  assert.match(game, /runtime\.spawnClock <= 0 && creatureLoad < MUDFLAT_CREATURE_LIMIT\)/);
+  assert.match(game, /runtime\.swarmClock <= 0 && creatureLoad < MUDFLAT_SWARM_CREATURE_LIMIT\)/);
   assert.doesNotMatch(game, /creatures\.length < 1[0-9]{2}\b/);
 });
 

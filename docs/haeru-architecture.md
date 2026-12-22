@@ -25,6 +25,10 @@
 | `haeru/page.tsx`, `haeru/haeru-title-sync.tsx` | 공식 링크 `/haeru` 전용 경로. 화면은 `/[gameId]`와 같은 `Home`이되 `requestedGameId="haeru"`를 넘겨 서버가 보내는 첫 화면부터 해루질럿 제목 화면을 그립니다(넘기지 않으면 스크립트를 다 받을 때까지 paperoid 메인 목록이 먼저 보임). 또 이 경로에서만 링크 공유용 메타데이터(제목·설명·Open Graph·Twitter Card, 썸네일 `public/og-haeru.png` 1200×630)를 서버 HTML `<head>`에 넣습니다. 이미지·주소는 `https://games.paperoid.workers.dev`의 절대 URL입니다(`layout.tsx`의 `metadataBase`와 같은 호스트). 메인과 다른 게임의 메타데이터는 `layout.tsx` 기본값 그대로이고, `/haeru`에서 앱 안 이동으로 벗어나면 `HaeruTitleSync`가 탭 제목을 기본값으로 되돌립니다 |
 | `mudflat-daily-challenge.js` | 한국 표준시 기준 일일 단계·시드, 익명 이름 규칙, 공유 이미지 문구, 점수 페이스(10초 간격 표본 검증 `normalizeMudflatDailyPace`, 같은 시점 점수 `mudflatDailyPaceScoreAt`) |
 | `mudflat-daily-challenge-panel.tsx` | 오늘의 갯벌 진입, 통합 순위, 결과 화면(공유·이미지 저장) |
+| `mudflat-coop.js` | 같이 하기(시험판)의 규칙과 통신 형식. 방 코드·이름 정리, 중계 한 줄 형식(`보낸 사람 번호\|내용`), 방장·가까운 사람·팀 한가운데 계산, 생물 수 몫, 팀 요약. 브라우저와 Worker가 함께 씁니다 |
+| `mudflat-coop-session.ts` | 같이 하기의 연결과 동기화(`MudflatCoopSession`). 받은 내용을 모아 두었다가 게임 루프가 `sync()`를 부를 때 돌려주므로 런타임은 루프 안에서만 바뀝니다. `publish()`가 약 8회/초로 내 상태와 내가 맡은 생물을 보냅니다 |
+| `mudflat-coop-panel.tsx` | 같이 하기 대기실(방 만들기·들어가기·시작·도중 합류)과 결과 화면 |
+| `../worker/mudflat-coop-room.ts` | 방 중계 Durable Object(`MudflatCoopRoom`). 방 코드 하나가 방 하나이며 자리 번호(1~4)를 주고 메시지를 나머지에게 그대로 전달합니다. 게임을 계산하지 않고 저장도 하지 않습니다 |
 | `mudflat-daily-share-card.ts` | 결과 공유 이미지(1080×1350 캔버스). 게임 캔버스의 가운데를 장면 칸(1080×760)으로 잘라 담는 `captureMudflatShareScene`, 장면이 있으면 위쪽에 장면을 넣은 JPEG(100KB 이하로 품질 조절), 없으면 단색 팔레트 PNG. 문구와 장면 설명은 `mudflat-daily-challenge.js`의 `mudflatDailyShareCard`·`mudflatDailyShareSceneCaption`이 정함. 장면은 `mudflat-survivor-game.tsx`의 게임 루프가 잡아(`dailyPeakSceneRef`) 원정 종료 때 `dailyScene`으로 결과 화면에 넘김 |
 | `mudflat-expedition-ranking.js` | 일반 원정 순위 규칙: KST 주 시작일(`mudflatKstWeekStart`), 쓰러진 원정의 기록 생성(`mudflatExpeditionRecord`), 정렬 비교, 기록 형식 검증(`validateMudflatExpeditionRecord`: 정수 여부·기술 목록만 확인하고 점수·채집 수 크기는 제한하지 않음) |
 | `mudflat-expedition-ranking-panel.tsx` | 메인 화면 `일반 원정 순위` 카드(주간·역대 탭)와 쓰러짐 화면 `이번 원정 기록` 등록 패널 |
@@ -58,6 +62,8 @@
 런타임의 새 필드는 저장 템플릿 검사 대상입니다. 이전 저장에도 기본값을 줄 수 있는 필드는 `decodeMudflatRun`에서 명시적으로 보완하고 테스트합니다. 의미가 달라져 안전하게 변환할 수 없으면 저장 버전을 올립니다.
 
 오늘의 갯벌의 점수 페이스 표본과 비교 상대는 그 판 동안만 메모리(`dailyPaceRef`, `dailyRivalRef`)에 두며 런타임 저장 형식에는 넣지 않습니다. 오늘의 갯벌은 이어하기 저장을 하지 않기 때문입니다.
+
+같이 하기(시험판)도 이어하기 저장을 하지 않습니다. 방 연결(`coopRef`)과 결과는 메모리에만 두고, 서버(방 중계)도 아무것도 저장하지 않습니다. 순위 API를 부르지 않으며 참가자 ID를 쓰지 않습니다(이름만 오늘의 갯벌과 같은 로컬 설정을 씁니다).
 
 오늘의 갯벌 참가자 ID와 표시 이름은 일반 진행 저장과 별도인 브라우저 로컬 설정입니다. `/haeru-dev` 저장값 내보내기에는 포함하지 않습니다. 다른 기기로 복사하면 동일 참가자를 사칭할 수 있기 때문입니다. 공개 순위 기록은 D1의 `mudflat_daily_results`에 저장하며 `(challenge_date, participant_id)` 고유 인덱스로 하루 한 행만 유지합니다. 도전 횟수는 저장·공개하지 않고 성공 여부, 점수, 채집 수, 소요 시간 순으로 더 좋은 귀환 기록만 원자적으로 갱신합니다.
 
@@ -133,3 +139,17 @@
 5. 회귀 계약: `tests/mudflat-*.test.mjs`, `tests/rendered-html.test.mjs`
 
 서로 충돌하면 실제 코드만 조용히 따르지 말고, 의도와 구현을 확인한 뒤 같은 변경에서 모두 맞춥니다.
+
+## 8. 같이 하기(시험판) 통신 구조
+
+서버가 게임을 계산하지 않는 구조입니다. 방 중계는 같은 방의 메시지를 전달만 하고, 생물은 처음 만든 사람(주인)이 움직입니다. 그래서 한 사람의 기기에 전체가 기대지 않습니다.
+
+- **연결**: `/api/haeru-coop/ws?room=방코드&name=이름`으로 웹소켓을 엽니다. `worker/index.ts`가 방 코드와 출처(같은 호스트)를 확인해 `MUDFLAT_COOP` Durable Object로 넘깁니다. 방은 자리 번호를 주고 `hello`(내 번호·이미 있는 사람), `join`, `leave`, `full`을 0번 발신으로 알립니다.
+- **상태 메시지(`t: "s"`)**: `p`(내 위치·체력·점수·상태), `e`(원정 시계), `g`(단계·시드, 늦게 들어온 사람용), `z`(대피처 주기·좌표), `u`(내가 맡은 생물의 번호·위치·체력 목록), `f`(처음 알리는 생물과 대장 생물의 전체 정보), `h`(남의 생물에 준 피해), `n`(전체 정보를 다시 보내 달라는 요청).
+- **생물 주인**: 내가 만든 생물만 내가 움직입니다. 남의 생물은 `coopOwner`가 붙어 있고 받은 위치(`coopX`·`coopY`)로 부드럽게 옮깁니다. 닿았는지와 내 기술이 맞았는지는 각자 자기 화면에서 판정합니다.
+- **피해와 채집**: 남의 생물을 때리면 `damageCreature`가 피해량을 모아 주인에게 보냅니다. 주인은 체력을 깎고, 0이 되면 `coopTaken`으로 표시해 자기 조과에 넣지 않고 지웁니다. 잡은 쪽은 자기 화면에서 바로 조과로 세고, 주인이 목록에서 뺄 때까지 3초 동안 다시 만들지 않습니다. 체력은 줄기만 하므로 내가 아는 값과 주인이 알려 준 값 중 낮은 쪽을 씁니다.
+- **보내는 범위**: 동료가 1,500px 안에 있는 생물만 보냅니다. 처음 알리는 생물은 한 번에 30마리까지 전체 정보를 싣고, 그 뒤로는 번호·위치·체력만 보냅니다. 목록에서 빠진 생물은 받는 쪽에서 사라집니다.
+- **팀에 하나인 것**: 원정 중인 사람 중 번호가 가장 작은 사람이 돌발 물살 대피처 자리(팀 한가운데 기준)를 정하고 대장 생물을 부릅니다. 나머지는 받은 대피처를 씁니다. 그 사람이 6초 넘게 소식이 없으면 다음 사람이 이어받습니다.
+- **멈춤**: 같이 하기에서는 `runtime.paused`가 켜져도 `update`가 계속 돕니다(`coopHold`). 그동안 입력을 0으로 두고 `damagePlayer`가 피해를 막으며 레벨업이 겹치지 않게 합니다. 이 보호는 `mudflatCoopHoldAllowed`가 참인 동안, 곧 밀물 10초 전까지만 유효합니다. 그 시점에 `update`가 `coopReleaseRef`(화면 쪽 `releaseCoopHold`)를 불러 일시정지를 닫거나 고르던 기술을 대신 고르고, 이후 `pause()`와 레벨업 선택은 막습니다. 나가기 창은 닫지 않되 피해를 막지 않습니다. 멈춤 여부는 상태 메시지 `p`의 열한 번째 값으로 보내 동료 화면에 `멈춤`으로 표시합니다.
+- **끊김**: 원정 중 연결이 끊기면 1.5초 간격으로 여섯 번까지 다시 연결합니다. 새 자리 번호를 받고 생물 목록을 처음부터 다시 주고받습니다.
+
