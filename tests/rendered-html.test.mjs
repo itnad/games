@@ -2581,12 +2581,12 @@ test("uses an invisible relative-drag joystick for Mudflat Survivor", async () =
   assert.match(source, /const bossSkillIds = runtime\.mode === "normal" \? mudflatBossSkills\(runtime\.stage\) : \[\];/);
   assert.match(source, /const next = mudflatBossNextSkill\(bossSkillIds, creature\.bossSkillPrev, runtimeRandom\(runtime\)\);/);
   assert.match(source, /const bossActing = advanceBossSkill\(creature, dt\);\n\s+if \(bossActing\) \{/);
-  assert.match(source, /&& !bossAirborne\(creature\) && distance < creature\.size \+ 17\) \{/);
+  assert.match(source, /&& !bossAirborne\(creature\) && selfDistance < creature\.size \+ 17\) \{/);
   assert.match(source, /damagePlayer\(jump\.damage, "#b58cff", "대왕 박하지 착지"\)/);
   assert.match(source, /damagePlayer\(ball\.damage, "#ff9a3c", "대왕 박하지 파이어볼"\)/);
   assert.match(source, /damagePlayer\(claw\.damage, "#b58cff", "대왕 박하지 집게발"\)/);
   assert.match(source, /eventCreatureFromTemplate\(template, point, "puffer-rush", \{ movement: "chase", speed: template\.speed \* \(1\.08 \+ runtime\.stage \* \.025\), movementAngle: angle \}\)/);
-  assert.match(source, /if \(!runtime\.bossSpawned && runtime\.elapsed >= runtime\.bossSpawnAt\) \{/);
+  assert.match(source, /if \(!runtime\.bossSpawned && runtime\.elapsed >= runtime\.bossSpawnAt && \(!coop \|\| coop\.isAuthority\(\)\)\) \{/);
   assert.match(source, /if \(launch\.bossEarly\) runtime\.bossSpawnAt = MUDFLAT_BOSS_EARLY_SPAWN_SECONDS;/);
   assert.match(source, /appendSupervisorEvent\("boss-skill"/);
   // 호미봇 걸음은 mudflatStepToward로 도착을 판정하고, 12초 넘게 이동 중이면 구멍을 놓는다.
