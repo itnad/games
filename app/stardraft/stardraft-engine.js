@@ -387,7 +387,8 @@ export function stwWorkerSplit(state, side) {
   const naturalBase = stwNexus(state, side, "natural");
   const naturalReady = Boolean(naturalBase && stwDone(naturalBase));
   const gasSlots = state.buildings.filter((building) => building.side === side && STW_BUILDINGS[building.type].refinery && stwDone(building) && (building.base !== "natural" || naturalReady)).length * STW_ECONOMY.probesPerGas;
-  const gas = Math.min(gasSlots, Math.max(0, record.probes - STW_ECONOMY.minMineralProbes));
+  // gasWorkers: AI가 가스가 넘칠 때 줄여 둔 가스 일꾼 상한(없으면 가스 건물마다 꽉 채운다).
+  const gas = Math.min(gasSlots, record.gasWorkers ?? Infinity, Math.max(0, record.probes - STW_ECONOMY.minMineralProbes));
   let mineral = record.probes - gas;
   const split = { gas, main: 0, natural: 0, idle: 0 };
   const bases = ["main", "natural"].filter((base) => {
