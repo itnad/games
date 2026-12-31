@@ -1680,7 +1680,7 @@ export function stwScoutCounter(race, foeRace, read, current, time = 0) {
   if (!row) return null;
   let best = null;
   for (const [persona, rate] of Object.entries(row)) {
-    if (STW_AI_PERSONAS[persona]?.avoid?.includes(foeRace)) continue;
+    if (STW_AI_PERSONAS[persona]?.avoid?.includes(foeRace) || STW_AI_PERSONAS[persona]?.rareVs?.includes(foeRace)) continue;
     if (persona !== current && OPENING_ONLY[persona] !== undefined && time > OPENING_ONLY[persona]) continue;
     if (!best || rate > row[best]) best = persona;
   }
