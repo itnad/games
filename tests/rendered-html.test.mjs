@@ -2492,7 +2492,12 @@ test("uses an invisible relative-drag joystick for Mudflat Survivor", async () =
   // HUD 기술 칩 충전: 주기 2초 이상 기술(작살·투망·건곤대나이·뻘권·화염 방사·빙결 파동·번개 체인·낙뢰)과 소쿠리의 달인이 대상이고,
   // 칩은 --ms-charge로 차오르며 준비되면 is-ready로 한 번 번쩍인다. 뻘권은 주먹 불씨도 그린다.
   for (const id of ["harpoon", "cast-net", "rock-lift", "smash", "flame-burst", "frost-wave", "chain-lightning", "thunderbolt"]) assert.match(source, new RegExp(`\\["${id}", \\(runtime\\) => \\(\\{ clock: runtime\\.`), `${id} 충전 표시`);
-  assert.match(source, /charges\["guard-basket"\] = runtime\.guardBasketCharges > 0 \? \{ fill: 1, ready: true \} : mudflatSkillCharge\(guard\.rechargeSeconds - runtime\.guardBasketRechargeClock, guard\.rechargeSeconds, 0\);/);
+  // 소쿠리의 달인 칩은 경험치 보석 흡입 주기를, 캐릭터 둘레의 보호막은 방어 재충전(남은 초 포함)을 보여 준다.
+  assert.match(source, /charges\["guard-basket"\] = mudflatSkillCharge\(guard\.pullInterval - runtime\.guardBasketPullClock, guard\.pullInterval, \.5\);/);
+  assert.doesNotMatch(source, /charges\["guard-basket"\][^\n]*rechargeSeconds/);
+  assert.match(source, /actionTime, runtime\.guardBasketCharges < guard\.charges \? guard\.rechargeSeconds - runtime\.guardBasketRechargeClock : 0, runtime\.guardBasketInvulnerable\);/);
+  assert.match(source, /const blink = remainingSeconds <= 3 \? \.62 \+ Math\.sin\(time \* 14\) \* \.38 : 1;/);
+  assert.match(source, /const label = String\(Math\.ceil\(remainingSeconds\)\);/);
   assert.match(source, /bossCaught: runtime\.bossCaught, charges: skillCharges\(runtime\),/);
   assert.match(source, /className=\{charge \? \(charge\.ready \? "is-charging is-ready" : "is-charging"\) : undefined\} style=\{charge \? \{ "--ms-charge": charge\.fill \} as CSSProperties : undefined\}/);
   assert.match(source, /function drawSmashEmber\(/);

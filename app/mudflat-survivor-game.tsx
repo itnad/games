@@ -327,9 +327,9 @@ function skillCharges(runtime: Runtime): Hud["charges"] {
     charges[id] = mudflatSkillCharge(clock, interval, ready);
   }
   if ((runtime.levels["guard-basket"] ?? 0) > 0) {
-    // 소쿠리의 달인은 충전된 소쿠리가 있으면 준비, 없으면 재충전 진행도.
+    // 소쿠리의 달인 칩은 다음 경험치 보석 흡입까지 남은 시간을 보여 준다. 방어 재충전은 캐릭터 둘레의 보호막(drawGuardBasketRing)이 보여 준다.
     const guard = mudflatGuardBasketStats(runtime.levels["guard-basket"] ?? 1);
-    charges["guard-basket"] = runtime.guardBasketCharges > 0 ? { fill: 1, ready: true } : mudflatSkillCharge(guard.rechargeSeconds - runtime.guardBasketRechargeClock, guard.rechargeSeconds, 0);
+    charges["guard-basket"] = mudflatSkillCharge(guard.pullInterval - runtime.guardBasketPullClock, guard.pullInterval, .5);
   }
   return charges;
 }
@@ -626,26 +626,57 @@ function drawWaterChannelArrows(
   context.restore();
 }
 
-// 소쿠리의 달인 충전 고리. 충전된 고리는 꽉 찬 황토색, 재충전 중인 고리는 시계
-// 방향으로 채워지고, 막거나 완충되면 한 번 퍼지는 테두리를 그린다.
-function drawGuardBasketRing(context: CanvasRenderingContext2D, x: number, y: number, charges: number, maxCharges: number, progress: number, flash: number) {
-  context.save();
-  const baseRadius = 34;
-  for (let index = 0; index < maxCharges; index += 1) {
-    const radius = baseRadius + index * 6;
-    const charged = index < charges;
-    const fill = charged ? 1 : index === charges ? Math.max(0, Math.min(1, progress)) : 0;
+// 소쿠리의 달인 보호막. 방어 재사용 시간은 하단 기술 칩이 아니라 이 보호막이 보여 준다.
+// 충전돼 있으면 캐릭터를 감싼 황금빛 막(옅은 채움·밝은 테두리·막 위를 도는 빛줄기)이 켜져 있고, 막으면 꺼진다.
+// 재충전 중에는 테두리가 위에서부터 시계 방향으로 차오르고 끝에 밝은 점과 남은 초가 붙으며, 다 차기 3초 전부터 깜빡인다.
+// 막거나 다 찬 순간에는 퍼지는 테두리가 한 번 보이고, 무적 시간(Lv.5 이상) 동안은 막이 더 밝게 빛난다.
+function drawGuardBasketRing(context: CanvasRenderingContext2D, x: number, y: number, charges: number, maxCharges: number, progress: number, flash: number, time = 0, remainingSeconds = 0, invulnerable = 0) {
+  const radius = 34;
+  const charged = charges >= Math.max(1, maxCharges);
+  context.save(); context.lineCap = "round";
+  context.beginPath(); context.arc(x, y, radius, 0, Math.PI * 2);
+  context.strokeStyle = "#f3d38a2e"; context.lineWidth = 3; context.stroke();
+  if (charged || invulnerable > 0) {
+    const pulse = .5 + Math.sin(time * 3) * .5;
+    const boost = invulnerable > 0 ? .3 : 0;
+    context.globalCompositeOperation = "lighter";
+    drawGlow(context, x, y, radius * 1.55, "243,211,138", .17 + pulse * .08 + boost);
+    context.globalCompositeOperation = "source-over";
     context.beginPath(); context.arc(x, y, radius, 0, Math.PI * 2);
-    context.strokeStyle = "#f3d38a33"; context.lineWidth = 3; context.stroke();
+    context.fillStyle = `rgba(243,211,138,${.07 + pulse * .03 + boost * .3})`; context.fill();
+    context.strokeStyle = "#f7dc9a"; context.lineWidth = 3.5; context.stroke();
+    context.globalCompositeOperation = "lighter"; context.strokeStyle = "rgba(255,250,225,.85)"; context.lineWidth = 2;
+    for (let index = 0; index < 2; index += 1) {
+      const start = time * 1.6 + index * Math.PI;
+      context.beginPath(); context.arc(x, y, radius, start, start + .75); context.stroke();
+    }
+    context.globalCompositeOperation = "source-over";
+  }
+  if (!charged) {
+    const fill = Math.max(0, Math.min(1, progress));
+    const blink = remainingSeconds <= 3 ? .62 + Math.sin(time * 14) * .38 : 1;
+    const tipAngle = -Math.PI / 2 + Math.PI * 2 * fill;
     if (fill > 0) {
-      context.beginPath(); context.arc(x, y, radius, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * fill);
-      context.strokeStyle = charged ? "#f3d38a" : "#f3d38a99"; context.lineWidth = charged ? 3.5 : 3; context.stroke();
+      context.beginPath(); context.arc(x, y, radius, -Math.PI / 2, tipAngle);
+      context.strokeStyle = `rgba(243,211,138,${.8 * blink})`; context.lineWidth = 3.5; context.stroke();
+    }
+    const tipX = x + Math.cos(tipAngle) * radius; const tipY = y + Math.sin(tipAngle) * radius;
+    context.globalCompositeOperation = "lighter"; drawGlow(context, tipX, tipY, 9, "255,240,190", .9 * blink);
+    context.globalCompositeOperation = "source-over";
+    context.fillStyle = "#fff3cf"; context.beginPath(); context.arc(tipX, tipY, 2.6, 0, Math.PI * 2); context.fill();
+    if (remainingSeconds > 0) {
+      const label = String(Math.ceil(remainingSeconds));
+      const labelX = x + Math.cos(tipAngle) * (radius + 13); const labelY = y + Math.sin(tipAngle) * (radius + 13);
+      context.font = "900 11px system-ui"; context.textAlign = "center"; context.textBaseline = "middle";
+      context.lineWidth = 3; context.strokeStyle = "rgba(18,24,26,.8)"; context.strokeText(label, labelX, labelY);
+      context.fillStyle = "#ffe9b0"; context.fillText(label, labelX, labelY);
     }
   }
   if (flash > 0) {
     context.globalAlpha = Math.min(1, flash * 1.6);
-    context.beginPath(); context.arc(x, y, baseRadius + 10 + (.6 - flash) * 24, 0, Math.PI * 2);
-    context.strokeStyle = "#fff1c2"; context.lineWidth = 2; context.stroke();
+    context.beginPath(); context.arc(x, y, radius + 10 + (.6 - flash) * 24, 0, Math.PI * 2);
+    context.strokeStyle = "#fff1c2"; context.lineWidth = 2.5; context.stroke();
+    context.globalCompositeOperation = "lighter"; drawGlow(context, x, y, radius * 1.9, "255,241,194", flash * .6);
   }
   context.restore();
 }
@@ -5527,7 +5558,8 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
       }
       if (runtime.mode === "normal" && (runtime.levels["guard-basket"] ?? 0) > 0) {
         const guard = mudflatGuardBasketStats(runtime.levels["guard-basket"] ?? 1);
-        drawGuardBasketRing(context, width / 2, height / 2, runtime.guardBasketCharges, guard.charges, runtime.guardBasketCharges < guard.charges ? runtime.guardBasketRechargeClock / guard.rechargeSeconds : 1, runtime.guardBasketFlashLife);
+        drawGuardBasketRing(context, width / 2, height / 2, runtime.guardBasketCharges, guard.charges, runtime.guardBasketCharges < guard.charges ? runtime.guardBasketRechargeClock / guard.rechargeSeconds : 1, runtime.guardBasketFlashLife,
+          actionTime, runtime.guardBasketCharges < guard.charges ? guard.rechargeSeconds - runtime.guardBasketRechargeClock : 0, runtime.guardBasketInvulnerable);
       }
       if (!inBaseCamp && (runtime.levels.salt ?? 0) > 0) {
         const count = 1 + Math.floor((runtime.levels.salt ?? 0) / 2);
