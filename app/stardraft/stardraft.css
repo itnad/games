@@ -8,8 +8,11 @@
 .stw-overlay .game-objective-trigger { width:100%; justify-content:center; min-height:42px; border-radius:14px; }
 
 .stw-topbar { position:relative; min-height:58px; padding:8px 14px; display:grid; grid-template-columns:44px minmax(0,1fr) auto; align-items:center; gap:10px; border-bottom:1px solid var(--stw-line); background:color-mix(in srgb,var(--stw-bg) 93%,transparent); }
-.stw-play-shell .stw-topbar { grid-template-columns:44px auto minmax(0,1fr); gap:8px; }
-.stw-play-shell .stw-topbar .stw-brand { font-size:12px; }
+/* 전투 화면 맨 위: ← · 시간과 짧은 제목(한 줄) · 일시정지. 생산 대기열은 지도 아래 줄로 옮겼다. */
+.stw-play-shell .stw-topbar { min-height:50px; padding-top:5px; padding-bottom:5px; grid-template-columns:44px minmax(0,1fr) auto; gap:8px; }
+.stw-play-shell .stw-topbar > div { display:flex; align-items:baseline; gap:8px; }
+.stw-play-shell .stw-topbar .stw-brand { min-width:0; font-size:12px; }
+.stw-play-shell .stw-topbar .stw-speed { margin-left:0; }
 .stw-play-shell .stw-topbar strong { font-size:19px; }
 .stw-topbar > button:first-child { width:42px; height:42px; border:1px solid color-mix(in srgb,var(--stw-gold) 27%,transparent); border-radius:50%; background:color-mix(in srgb,var(--stw-veil) 5%,transparent); font-size:21px; }
 .stw-topbar > div { min-width:0; display:grid; }
@@ -56,10 +59,6 @@
 .stw-res.supply.full { background:#ff715826; }
 .stw-res.supply.full b { color:#ffab9c; }
 .stw-speed { margin-left:auto; display:flex; gap:5px; }
-.stw-focus { margin-left:auto; height:36px; padding:0 9px 0 7px; display:flex; align-items:center; gap:6px; border:1px solid color-mix(in srgb,var(--stw-gold) 33%,transparent); border-radius:10px; color:var(--stw-muted); background:color-mix(in srgb,var(--stw-veil) 4%,transparent); font-size:13px !important; font-weight:900; white-space:nowrap; cursor:pointer; }
-.stw-focus input { width:18px; height:18px; margin:0; accent-color:var(--stw-gold); cursor:pointer; }
-.stw-focus.active { color:var(--stw-text); border-color:var(--stw-gold); background:color-mix(in srgb,var(--stw-gold) 16%,transparent); }
-.stw-focus + .stw-speed { margin-left:0; }
 .stw-speed button { min-width:42px; height:38px; border:1px solid color-mix(in srgb,var(--stw-gold) 23%,transparent); border-radius:10px; background:color-mix(in srgb,var(--stw-veil) 6%,transparent); font-size:16px !important; font-weight:900; }
 
 .stw-body { flex:1 1 auto; min-height:0; display:flex; flex-direction:column; }
@@ -82,7 +81,6 @@
 .stw-squad-head { display:flex; align-items:center; gap:8px; }
 .stw-squad-head b { flex:0 0 auto; color:var(--stw-gold); font-size:15px; }
 .stw-squad-head span { flex:1 1 auto; min-width:0; color:var(--stw-muted); font-size:13px !important; line-height:1.3 !important; }
-.stw-squad-head button { flex:0 0 auto; min-height:34px; padding:0 12px; border:1px solid var(--stw-line); border-radius:10px; background:color-mix(in srgb,var(--stw-veil) 3%,transparent); font-size:13px !important; font-weight:800; }
 .stw-squad-chips { display:flex; flex-wrap:wrap; gap:6px; }
 .stw-squad-chips button { flex:0 0 auto; min-height:38px; padding:0 12px; display:flex; align-items:center; gap:6px; border:1px solid color-mix(in srgb,var(--stw-gold) 33%,transparent); border-radius:999px; background:color-mix(in srgb,var(--stw-veil) 3%,transparent); font-size:14px !important; font-weight:800; white-space:nowrap; }
 .stw-squad-chips button.active { color:var(--stw-on-gold); border-color:var(--stw-gold); background:var(--stw-gold); }
@@ -112,6 +110,11 @@
 .stw-panel-body { min-height:0; padding:10px 10px 16px; overflow-y:auto; overscroll-behavior:contain; }
 .stw-tab { display:grid; gap:10px; }
 .stw-workers { margin:0; color:var(--stw-soft); font-size:14px !important; }
+/* 탭 아래 고정 줄: 자원·인구·일꾼. 탭을 바꿔도 그대로 보인다. */
+.stw-econ { flex:0 0 auto; padding:6px 10px; display:flex; flex-wrap:wrap; align-items:center; gap:4px 6px; border-bottom:1px solid var(--stw-line); }
+.stw-econ .stw-res { padding:3px 7px; }
+.stw-econ .stw-res b { font-size:15px; }
+.stw-econ .stw-workers { min-width:0; font-size:13px !important; white-space:nowrap; }
 /* 방어 건물 위치(전방·후방): 건설 카드 위 한 줄. */
 .stw-defense-spot { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
 .stw-defense-spot > span { color:var(--stw-soft); font-size:14px !important; font-weight:800; }
@@ -131,10 +134,13 @@
 .stw-card.done { border-color:#7fe08f55; }
 .stw-card.done small { color:#a9e7b4; }
 /* 생산 현황 칩: 상단 시간 오른쪽. 테두리 링이 진행률(--p). */
-.stw-queue { min-width:0; justify-self:end; }
+.stw-queue { position:static; min-width:0; flex:1 1 auto; }
 /* 최신 항목이 오른쪽 끝에 서고, 넘치면 왼쪽으로 밀어서 본다(row-reverse라 오른쪽 정렬과 스크롤이 함께 된다). */
-.stw-queue-row { display:flex; flex-direction:row-reverse; gap:6px; padding:2px; overflow-x:auto; scrollbar-width:none; -webkit-overflow-scrolling:touch; }
-.stw-queue-row::-webkit-scrollbar { display:none; }
+/* 넘치면 마지막 칸이 "+n"이 되고(가로 스크롤 없음), 누르면 줄을 바꿔 모두 보인다. */
+.stw-queue-row { min-height:44px; display:flex; align-items:center; gap:6px; padding:2px 0; overflow:hidden; }
+.stw-queue-row.expanded { flex-wrap:wrap; }
+.stw-queue-empty { color:var(--stw-muted); font-size:13px !important; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.stw-chip-more { background:color-mix(in srgb,var(--stw-gold) 35%,transparent); }
 .stw-chip { position:relative; width:40px; height:40px; flex:0 0 auto; padding:3px; border:0; border-radius:50%; background:conic-gradient(var(--stw-gold) var(--p,0%), color-mix(in srgb,var(--stw-veil) 13%,transparent) 0); }
 .stw-chip.active { background:conic-gradient(#ff9a6e var(--p,0%), #ff715855 0); }
 .stw-chip > span { width:100%; height:100%; display:grid; place-items:center; overflow:hidden; border-radius:50%; background:var(--stw-panel); }
@@ -142,7 +148,7 @@
 .stw-chip b { color:var(--stw-gold); font-size:14px; }
 .stw-chip em { position:absolute; right:-3px; bottom:-3px; min-width:18px; height:18px; padding:0 4px; display:grid; place-items:center; border-radius:9px; color:var(--stw-on-gold); background:var(--stw-gold); font-size:11px; font-weight:900; font-style:normal; }
 .stw-chip i { position:absolute; left:-4px; bottom:-4px; padding:1px 4px; border-radius:6px; color:var(--stw-panel); background:#8fe8a0; font-size:9px; font-weight:900; font-style:normal; }
-.stw-queue-pop { position:absolute; z-index:5; right:10px; left:60px; top:calc(100% + 4px); padding:8px 8px 8px 12px; display:flex; align-items:center; gap:8px; border:1px solid color-mix(in srgb,var(--stw-gold) 40%,transparent); border-radius:12px; background:color-mix(in srgb,var(--stw-panel) 96%,transparent); box-shadow:0 8px 24px #00000080; }
+.stw-queue-pop { position:absolute; z-index:5; right:8px; left:8px; bottom:calc(100% + 4px); padding:8px 8px 8px 12px; display:flex; align-items:center; gap:8px; border:1px solid color-mix(in srgb,var(--stw-gold) 40%,transparent); border-radius:12px; background:color-mix(in srgb,var(--stw-panel) 96%,transparent); box-shadow:0 8px 24px #00000080; }
 .stw-queue-pop > span { flex:1; min-width:0; display:grid; gap:1px; }
 .stw-queue-pop b { font-size:14px; }
 .stw-queue-pop small { color:var(--stw-muted); font-size:12px !important; line-height:1.3 !important; }
@@ -583,38 +589,30 @@
  * 지도 아래 상태 줄: 진행 기록(최신 하나)이나 정찰 정보, 정찰 버튼. 예전에는 기록 두 줄·정찰 정보·정찰 버튼이 지도 위에 떠서 지도를 가렸다.
  * 지도 위에는 위험 알림 한 줄(.stw-map-alert)만 남긴다.
  */
-.stw-status { flex:0 0 auto; border-top:1px solid var(--stw-line); background:var(--stw-panel); }
+.stw-status { position:relative; flex:0 0 auto; border-top:1px solid var(--stw-line); background:var(--stw-panel); }
 .stw-status-row { min-height:40px; padding:4px 8px; display:flex; align-items:center; gap:6px; }
 .stw-status-text { min-width:0; flex:1 1 auto; height:32px; padding:0 8px 0 10px; display:flex; align-items:center; gap:6px; border:0; border-left:3px solid var(--stw-line); border-radius:8px; color:var(--stw-soft); background:color-mix(in srgb,var(--stw-veil) 4%,transparent); text-align:left; font-size:13px !important; font-weight:700; }
 .stw-status-text span { min-width:0; flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .stw-status-text i { flex:0 0 auto; color:var(--stw-muted); font-style:normal; font-size:11px; }
-.stw-status-text.tone-good, .stw-status-more li.tone-good { border-left-color:var(--stw-green); }
-.stw-status-text.tone-warn, .stw-status-more li.tone-warn { border-left-color:var(--stw-gold); }
-.stw-status-text.tone-order, .stw-status-more li.tone-order { border-left-color:var(--stw-blue); }
+.stw-status-text.tone-good { border-left-color:var(--stw-green); }
+.stw-status-text.tone-warn { border-left-color:var(--stw-gold); }
+.stw-status-text.tone-order { border-left-color:var(--stw-blue); }
 .stw-status-text.tone-intel { border-left-color:var(--stw-gold); color:var(--stw-text); }
 .stw-status-scout { flex:0 0 auto; display:flex; gap:3px; }
-.stw-status-squad { flex:0 0 auto; height:32px; padding:0 10px; display:flex; align-items:center; gap:4px; border:1px solid color-mix(in srgb,var(--stw-gold) 45%,transparent); border-radius:9px; color:var(--stw-text); background:color-mix(in srgb,var(--stw-gold) 10%,transparent); font-size:13px !important; font-weight:900; white-space:nowrap; }
-.stw-status-squad.active { color:var(--stw-on-gold); border-color:var(--stw-gold); background:var(--stw-gold); }
-.stw-status-squad em { min-width:16px; padding:0 4px; border-radius:8px; color:var(--stw-on-gold); background:var(--stw-gold); font-size:11px; font-style:normal; line-height:16px; text-align:center; }
-.stw-status-squad.active em { color:var(--stw-gold); background:var(--stw-on-gold); }
 .stw-status-scout button { height:32px; padding:0 9px; display:flex; align-items:center; gap:4px; border:1px solid color-mix(in srgb,var(--stw-blue) 45%,transparent); border-radius:9px; color:var(--stw-text); background:color-mix(in srgb,var(--stw-blue) 10%,transparent); font-size:13px !important; font-weight:900; white-space:nowrap; }
 .stw-status-scout button:disabled { opacity:.5; }
 .stw-status-scout .stw-status-undo { width:30px; padding:0; justify-content:center; border-color:var(--stw-gold); color:var(--stw-on-gold); background:var(--stw-gold); }
 .stw-status-scout em { min-width:16px; padding:0 4px; border-radius:8px; color:#062033; background:#8fd3ff; font-size:11px; font-style:normal; line-height:16px; text-align:center; }
-.stw-status-more { max-height:104px; overflow-y:auto; padding:0 8px 6px; display:grid; gap:3px; overscroll-behavior:contain; }
-.stw-status-more li { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.stw-status-more li.tone-advice { border-left-color:var(--stw-gold); color:var(--stw-text); }
-.stw-status-more p { margin:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--stw-text); font-size:13px !important; font-weight:700; line-height:1.45 !important; }
-.stw-status-more ul { margin:0; padding:0; list-style:none; display:grid; gap:3px; }
-.stw-status-more li { padding:3px 8px; border-left:3px solid var(--stw-line); color:var(--stw-soft); font-size:12.5px !important; line-height:1.4 !important; }
-.stw-status-more li.tone-danger { border-left-color:var(--stw-red); color:var(--stw-red); }
-.stw-status-more time { margin-right:6px; color:var(--stw-muted); font-variant-numeric:tabular-nums; }
 .stw-map-alert { position:absolute; left:8px; right:8px; top:52px; z-index:4; width:max-content; max-width:calc(100% - 16px); margin:0; padding:6px 11px; overflow:hidden; border-radius:9px; color:#fff; background:color-mix(in srgb,var(--stw-red) 88%,#000); font-size:13px !important; font-weight:800; line-height:1.35 !important; text-overflow:ellipsis; white-space:nowrap; pointer-events:none; animation:stw-alert-fade 6s ease-out forwards; }
 .stw-battle-cue { position:absolute; left:50%; z-index:5; transform:translateX(-50%); min-height:36px; padding:0 14px; display:flex; align-items:center; gap:6px; border:1px solid #ffffff55; border-radius:18px; color:#fff; background:color-mix(in srgb,var(--stw-red) 86%,#000); box-shadow:0 3px 10px #0006; font-size:13px !important; font-weight:900; white-space:nowrap; touch-action:manipulation; -webkit-tap-highlight-color:transparent; }
 .stw-battle-cue.up { top:8px; }
 .stw-battle-cue.down { bottom:8px; }
 .stw-battle-cue i { font-style:normal; font-size:11px; }
 .stw-battle-cue:active { transform:translateX(-50%) scale(.96); }
+.stw-map-alert.tone-warn { color:var(--stw-on-gold); background:var(--stw-gold); }
+.stw-map-alert.tone-good { color:#062411; background:#9ae6ad; }
+/* 지금 챙길 것 하나(인구 참·노는 생산 건물·쌓인 광물·일꾼 생산 멈춤): 지도 왼쪽 위에 작게. 누르기는 지도로 지나간다. */
+.stw-map-advice { position:absolute; left:8px; top:8px; z-index:3; max-width:calc(100% - 16px); margin:0; padding:4px 9px; overflow:hidden; border-left:3px solid var(--stw-gold); border-radius:8px; color:var(--stw-text); background:color-mix(in srgb,var(--stw-panel) 82%,transparent); font-size:12px !important; font-weight:800; line-height:1.35 !important; text-overflow:ellipsis; white-space:nowrap; pointer-events:none; }
 @keyframes stw-alert-fade { 0%, 75% { opacity:1; } 100% { opacity:0; } }
 
 /* 결과 창 나가기 버튼: 스크롤해도 창 아래에 붙어 늘 보인다(예전에는 통계·팁을 끝까지 내려야 보였다). */
