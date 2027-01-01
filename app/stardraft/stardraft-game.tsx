@@ -1148,7 +1148,8 @@ export function StardraftGame({ onExit }: { onExit: () => void }) {
   const watchLog = spectating ? [...playerLog].reverse().find((entry) => game.time - entry.time < 5 * watchSpeed) ?? null : null;
   const mapAlert = [...playerLog].reverse().find((entry) => entry.tone === "danger" && game.time - entry.time < 6) ?? null;
   // 지도 위 알림 한 줄: 위험(6초)이 먼저, 없으면 완성·정찰 성공·경고 같은 소식(5초). 내가 내린 명령의 되풀이(order)는 띄우지 않는다.
-  const mapNote = mapAlert ? null : [...playerLog].reverse().find((entry) => (entry.tone === "good" || entry.tone === "warn") && game.time - entry.time < 5) ?? null;
+  // 소식(완성·정찰 성공·경고, 5초)과 지금 챙길 것: 지도를 가리지 않게 맨 위 일시정지 버튼 옆에 작은 글씨 두 줄로 보인다. 위험 알림만 지도 위에 띄운다.
+  const mapNote = [...playerLog].reverse().find((entry) => (entry.tone === "good" || entry.tone === "warn") && game.time - entry.time < 5) ?? null;
   // 지금 챙길 것(인구·노는 생산 건물·쌓인 광물·일꾼 생산) 하나: 지도 왼쪽 위에 작게 띄운다.
   const advice = statusAdvice(game)[0] ?? null;
   const mapScout = stwScoutCheck(game, "player") as StwCheck;
@@ -1183,7 +1184,11 @@ export function StardraftGame({ onExit }: { onExit: () => void }) {
       <ThemeFonts theme={theme} />
       <header className="stw-topbar">
         <button type="button" onClick={requestExit} aria-label="전투 나가기">←</button>
-        <div><strong>{stwClock(game.time)}</strong><span className="stw-brand">{game.daily ? `오늘의 대전 · ${STW_DIFFICULTIES[game.difficulty].name}` : game.supervise ? `감독 · ${STW_DIFFICULTIES[game.difficulty].name}` : replaying ? `다시 보기 · ${STW_DIFFICULTIES[game.difficulty].name}` : spectating ? (game.scoutReact ? "AI vs AI · 정찰 대응" : "AI vs AI") : STW_DIFFICULTIES[game.difficulty].name} · {mapOf(game).id === "plain" ? "" : `${mapOf(game).name} · `}{RACE_SHORT[raceOf(game).id as StwRaceId]} vs {!game.hiddenEnemyRace || side.intel?.race ? RACE_SHORT[raceOf(game, "enemy").id as StwRaceId] : "?"}</span></div>
+        <div className="stw-title"><strong>{stwClock(game.time)}</strong><span className="stw-brand">{game.daily ? `오늘의 대전 · ${STW_DIFFICULTIES[game.difficulty].name}` : game.supervise ? `감독 · ${STW_DIFFICULTIES[game.difficulty].name}` : replaying ? `다시 보기 · ${STW_DIFFICULTIES[game.difficulty].name}` : spectating ? (game.scoutReact ? "AI vs AI · 정찰 대응" : "AI vs AI") : STW_DIFFICULTIES[game.difficulty].name} · {mapOf(game).id === "plain" ? "" : `${mapOf(game).name} · `}{RACE_SHORT[raceOf(game).id as StwRaceId]} vs {!game.hiddenEnemyRace || side.intel?.race ? RACE_SHORT[raceOf(game, "enemy").id as StwRaceId] : "?"}</span></div>
+        {(() => {
+          const text = spectating || game.supervise || finished ? null : mapNote ? logText(mapNote) : advice;
+          return <p className={`stw-top-note tone-${mapNote && text ? mapNote.tone : "advice"}`} role="status" aria-live="polite">{text}</p>;
+        })()}
         {/* 일시정지: 맨 위 오른쪽. 로딩 중에도 누를 수 있게 잠그지 않는다. */}
         <div className="stw-speed">
           <button type="button" onClick={() => setPaused((value) => !value)} aria-label={paused ? "계속하기" : "일시정지"}>{paused ? "▶" : "Ⅱ"}</button>
@@ -1227,8 +1232,6 @@ export function StardraftGame({ onExit }: { onExit: () => void }) {
           {renderer === "failed" ? <p className="stw-map-error">이 기기에서 그래픽을 초기화하지 못했습니다.</p> : null}
           {renderer === "failed" ? <button type="button" className="stw-map-retry" onClick={() => { setRenderer("loading"); setRendererAttempt((value) => value + 1); }}>지도 다시 불러오기</button> : null}
           {mapAlert ? <p key={mapAlert.id} className="stw-map-alert" role="alert">{logText(mapAlert)}</p> : null}
-          {mapNote ? <p key={mapNote.id} className={`stw-map-alert tone-${mapNote.tone}`} role="status">{logText(mapNote)}</p> : null}
-          {advice && !spectating && !game.supervise && !finished && !battleCue?.endsWith("up") ? <p className="stw-map-advice" role="status">{advice}</p> : null}
           {game.finalBattle && !finished ? <p className="stw-final-banner" role="status">최종 결전 · 전원 출격 · 지휘 불가</p> : null}
           {game.lab && !game.finalBattle && !finished && !paused && !locked ? <button type="button" className="stw-lab-final" onClick={() => issue({ type: "finalBattle" })}>최종 결전</button> : null}
           {battleCue && !finished && !paused && renderer === "ready" ? (

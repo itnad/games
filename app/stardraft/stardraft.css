@@ -9,10 +9,20 @@
 
 .stw-topbar { position:relative; min-height:58px; padding:8px 14px; display:grid; grid-template-columns:44px minmax(0,1fr) auto; align-items:center; gap:10px; border-bottom:1px solid var(--stw-line); background:color-mix(in srgb,var(--stw-bg) 93%,transparent); }
 /* 전투 화면 맨 위: ← · 시간과 짧은 제목(한 줄) · 일시정지. 생산 대기열은 지도 아래 줄로 옮겼다. */
-.stw-play-shell .stw-topbar { min-height:50px; padding-top:5px; padding-bottom:5px; grid-template-columns:44px minmax(0,1fr) auto; gap:8px; }
-.stw-play-shell .stw-topbar > div { display:flex; align-items:baseline; gap:8px; }
+.stw-play-shell .stw-topbar { min-height:50px; padding-top:5px; padding-bottom:5px; display:flex; gap:8px; }
+.stw-play-shell .stw-topbar > button:first-child { flex:0 0 auto; }
+.stw-play-shell .stw-topbar .stw-title { flex:0 1 auto; min-width:0; display:flex; align-items:baseline; gap:8px; }
+/* 소식·챙길 것: 일시정지 버튼 옆에 작은 글씨 두 줄(넘치면 말줄임). 지도를 가리지 않는다. */
+.stw-top-note { flex:1 1 80px; min-width:0; margin:0; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; color:var(--stw-soft); font-size:11px !important; font-weight:700; line-height:1.3 !important; text-align:right; word-break:keep-all; }
+.stw-top-note.tone-good { color:var(--stw-green); }
+.stw-top-note.tone-warn { color:var(--stw-gold); }
+/* 좁은 폰: 시간 아래에 제목을 둬 소식 글씨 자리를 넓힌다. */
+@media (max-width:400px) {
+  .stw-play-shell .stw-topbar .stw-title { flex-direction:column; align-items:flex-start; gap:0; }
+  .stw-play-shell .stw-topbar .stw-title strong { line-height:1.1; }
+}
 .stw-play-shell .stw-topbar .stw-brand { min-width:0; font-size:12px; }
-.stw-play-shell .stw-topbar .stw-speed { margin-left:0; }
+.stw-play-shell .stw-topbar .stw-speed { flex:0 0 auto; margin-left:0; }
 .stw-play-shell .stw-topbar strong { font-size:19px; }
 .stw-topbar > button:first-child { width:42px; height:42px; border:1px solid color-mix(in srgb,var(--stw-gold) 27%,transparent); border-radius:50%; background:color-mix(in srgb,var(--stw-veil) 5%,transparent); font-size:21px; }
 .stw-topbar > div { min-width:0; display:grid; }
@@ -114,6 +124,7 @@
 .stw-econ { flex:0 0 auto; padding:6px 10px; display:flex; flex-wrap:wrap; align-items:center; gap:4px 6px; border-bottom:1px solid var(--stw-line); }
 .stw-econ .stw-res { padding:3px 7px; }
 .stw-econ .stw-res b { font-size:15px; }
+.stw-econ .stw-res em { font-size:12px; }
 .stw-econ .stw-workers { min-width:0; font-size:13px !important; white-space:nowrap; }
 /* 방어 건물 위치(전방·후방): 건설 카드 위 한 줄. */
 .stw-defense-spot { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
@@ -346,7 +357,6 @@
   .stw-hud { gap:4px; padding:6px 8px; }
   .stw-res { padding:4px 6px; gap:4px; }
   .stw-res b { font-size:15px; }
-  .stw-res em { display:none; }
   .stw-difficulty button { min-height:0; }
 }
 @media (prefers-reduced-motion:reduce) { .stw-shell * { animation:none !important; transition:none !important; } }
@@ -609,10 +619,6 @@
 .stw-battle-cue.down { bottom:8px; }
 .stw-battle-cue i { font-style:normal; font-size:11px; }
 .stw-battle-cue:active { transform:translateX(-50%) scale(.96); }
-.stw-map-alert.tone-warn { color:var(--stw-on-gold); background:var(--stw-gold); }
-.stw-map-alert.tone-good { color:#062411; background:#9ae6ad; }
-/* 지금 챙길 것 하나(인구 참·노는 생산 건물·쌓인 광물·일꾼 생산 멈춤): 지도 왼쪽 위에 작게. 누르기는 지도로 지나간다. */
-.stw-map-advice { position:absolute; left:8px; top:8px; z-index:3; max-width:calc(100% - 16px); margin:0; padding:4px 9px; overflow:hidden; border-left:3px solid var(--stw-gold); border-radius:8px; color:var(--stw-text); background:color-mix(in srgb,var(--stw-panel) 82%,transparent); font-size:12px !important; font-weight:800; line-height:1.35 !important; text-overflow:ellipsis; white-space:nowrap; pointer-events:none; }
 @keyframes stw-alert-fade { 0%, 75% { opacity:1; } 100% { opacity:0; } }
 
 /* 결과 창 나가기 버튼: 스크롤해도 창 아래에 붙어 늘 보인다(예전에는 통계·팁을 끝까지 내려야 보였다). */
