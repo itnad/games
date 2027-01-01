@@ -184,7 +184,6 @@ import {
   mudflatBossHpMultiplier,
   mudflatStepToward,
   mudflatPickDigHole,
-  mudflatWindPush,
   MUDFLAT_DIG_RADIUS,
   MUDFLAT_NORMAL_CREATURE_HP_MULTIPLIER,
   MUDFLAT_NORMAL_BOSS_HP_MULTIPLIER,
@@ -314,6 +313,8 @@ type Hud = { mode: GameMode; stage: number; elapsed: number; hp: number; maxHp: 
 const HUD_CHARGE_SKILLS: Array<[string, (runtime: Runtime) => { clock: number; interval: number; ready: number }]> = [
   ["harpoon", (runtime) => ({ clock: runtime.harpoonClock, interval: mudflatHarpoonStats(runtime.levels.harpoon ?? 1, runtime.levels.net ?? 1).interval, ready: .15 })],
   ["cast-net", (runtime) => ({ clock: runtime.castNetClock, interval: mudflatCastNetStats(runtime.levels["cast-net"] ?? 1).interval, ready: CAST_NET_RETRY })],
+  // 돌뒤집개: 바위를 뒤집은 뒤(또는 뒤집다 사거리를 벗어난 뒤)의 재사용 대기. 뒤집는 중과 대기가 끝난 뒤에는 준비 상태로 본다.
+  ["rocker", (runtime) => ({ clock: runtime.rockTurnClock, interval: mudflatRockTurnerStats(runtime.levels.rocker ?? 1).cooldown, ready: .12 })],
   ["rock-lift", (runtime) => ({ clock: runtime.rockLiftClock, interval: mudflatRockLiftStats(runtime.levels["rock-lift"] ?? 1).interval, ready: .5 })],
   ["smash", (runtime) => ({ clock: runtime.smashClock, interval: mudflatSmashStats(runtime.levels.smash ?? 1).cooldown, ready: .1 })],
   ["flame-burst", (runtime) => ({ clock: runtime.flameBurstClock, interval: mudflatFlameBurstStats(runtime.levels["flame-burst"] ?? 1).interval, ready: .5 })],
@@ -3990,7 +3991,7 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
 
     // 불구덩이 중복 피해 방지용: 해산물 id → 마지막으로 불구덩이 피해를 받은 원정 시각. 구덩이가 모두 꺼지면 비운다.
     const firePitHitAt = new Map<number, number>();
-    // 플레이어가 지금 파고 있는 구멍. 파던 구멍을 계속 파게 하고, 호미질 중 바람에 밀리지 않게 하는 데 쓴다(저장하지 않음).
+    // 플레이어가 지금 파고 있는 구멍. 반경 안에 구멍이 여럿일 때 파던 구멍을 계속 파게 하는 데 쓴다(저장하지 않음).
     let playerDigHoleId = 0;
     const update = (dt: number, width: number, height: number) => {
       // 같이 하기에서는 한 사람이 멈춰도 세상이 멈추지 않는다. 기술 선택·일시정지 중에는 내 캐릭터만 멈추고 피해를 받지 않는다(coopHold).
@@ -4227,9 +4228,12 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
       const speed = (tide.active ? runtime.player.speed * tide.speedMultiplier : regularSpeed) * deepMudSlow * stuckSlow;
       if (supervisorRef.current) supervisorDecisionRef.current.playerSpeed = speed;
       runtime.player.x += inputX * speed * dt; runtime.player.y += inputY * speed * dt;
-      // 호미질 중(직전 프레임에 구멍을 파고 있었고 그 구멍이 남아 있음)에는 바람에 밀리지 않는다.
-      const windPush = mudflatWindPush(stageProfile.wind, runtime.elapsed, runtime.stage, playerDigHoleId !== 0 && runtime.clamHoles.some((hole) => hole.id === playerDigHoleId));
-      runtime.player.x += windPush.x * dt; runtime.player.y += windPush.y * dt;
+      // 바람은 의도된 난이도다. 호미질 중에도 똑같이 밀린다(버티려면 바람을 거슬러 움직여 구멍 반경 안에 머물러야 한다).
+      if (stageProfile.wind > 0) {
+        const windAngle = Math.sin(runtime.elapsed / 8 + runtime.stage) * .7 + runtime.stage * .31;
+        runtime.player.x += Math.cos(windAngle) * stageProfile.wind * dt;
+        runtime.player.y += Math.sin(windAngle) * stageProfile.wind * dt;
+      }
       if (tide.guideVisible && !runtime.baseCampGuideShown) {
         runtime.baseCamp = mudflatReturnCampPosition(runtime.player, width, height, baseCampDimensions(runtime.stage));
         runtime.baseCampGuideShown = true;

@@ -1091,7 +1091,11 @@ export function decideMudflatSupervisorMove(state) {
   };
 }
 
-/** 정지해 있는 동안의 호미질 허용: 조개구멍을 목표로 섰을 때와, 바위를 뒤집느라 서 있을 때(둘은 함께 진행된다). */
+/**
+ * 감독 AI의 호미질 허용: 무엇을 목표로 하든 멈춰 서 있으면 사람과 똑같이 반경 안의 구멍을 판다.
+ * 예전에는 조개구멍·바위를 목표로 섰을 때만 허용해, 게를 상대하거나 경험치를 기다리며 구멍 위에 서 있어도 파지 않았다.
+ * 걷는 중에는 파지 않는다: 지나가는 구멍마다 진행이 생기면 "파던 구멍 먼저 끝내기" 판단이 AI를 구멍마다 붙잡는다.
+ */
 export function mudflatSupervisorCanDig(decision) {
-  return (decision?.targetKind === "clam" || decision?.targetKind === "rock") && Math.hypot(decision.x ?? 0, decision.y ?? 0) <= .05;
+  return Math.hypot(decision?.x ?? 0, decision?.y ?? 0) <= .05;
 }

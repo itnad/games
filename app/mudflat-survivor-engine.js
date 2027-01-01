@@ -543,14 +543,6 @@ export function mudflatPickDigHole(holes, player, currentId = 0, radius = MUDFLA
   return nearest;
 }
 
-// 바람이 플레이어를 미는 속도(px/초). 호미질 중에는 호미를 갯벌에 박고 버티므로 밀리지 않는다.
-// 밀리게 두면 6·8단계(초당 약 30px)에서는 가만히 서서 2초짜리 호미질을 끝낼 수 없다(1.5초쯤에 반경 밖으로 나가 진행이 사라짐).
-export function mudflatWindPush(wind = 0, elapsed = 0, stage = 1, digging = false) {
-  if (!(wind > 0) || digging) return { x: 0, y: 0 };
-  const angle = Math.sin(elapsed / 8 + stage) * .7 + stage * .31;
-  return { x: Math.cos(angle) * wind, y: Math.sin(angle) * wind };
-}
-
 // 호미봇 한 걸음. unit을 target 쪽으로 최대 maxStep만큼 옮기고, stopDistance 안에 들어오면(또는 이번 걸음으로 들어올 수 있으면)
 // 딱 그 거리에 멈춰 세우고 true를 돌려준다. 부동소수점 때문에 14.0000001px에서 영원히 "도착 직전"에 머무는 일을 막는다.
 export function mudflatStepToward(unit, target, stopDistance = 0, maxStep = 0) {

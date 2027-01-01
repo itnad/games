@@ -144,7 +144,12 @@ test("감독 AI는 일반 게와 집게의 적정 채집 거리에 도착하면 
 test("감독 AI는 조개구멍에 안전하게 정지한 동안에만 호미질한다", () => {
   assert.equal(mudflatSupervisorCanDig({ targetKind: "clam", x: 0, y: 0 }), true);
   assert.equal(mudflatSupervisorCanDig({ targetKind: "clam", x: -.8, y: .2 }), false);
-  assert.equal(mudflatSupervisorCanDig({ targetKind: "creature", x: 0, y: 0 }), false);
+  // 무엇을 목표로 하든 멈춰 서 있으면 사람처럼 판다(게를 상대하거나 경험치를 기다리며 구멍 위에 서 있을 때 포함). 걷는 중에는 파지 않는다.
+  for (const targetKind of ["creature", "pickup", "safe-zone", "explore", "rock", undefined]) {
+    assert.equal(mudflatSupervisorCanDig({ targetKind, x: 0, y: 0 }), true, String(targetKind));
+    assert.equal(mudflatSupervisorCanDig({ targetKind, x: .04, y: 0 }), true, String(targetKind));
+    assert.equal(mudflatSupervisorCanDig({ targetKind, x: .5, y: -.5 }), false, String(targetKind));
+  }
 });
 
 test("감독 AI는 안전한 작업 차례에 생물보다 조개구멍을 찾아가 호미질한다", () => {

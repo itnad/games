@@ -176,7 +176,6 @@ import {
   MUDFLAT_BOSS_EARLY_SPAWN_SECONDS,
   mudflatStepToward,
   mudflatPickDigHole,
-  mudflatWindPush,
   MUDFLAT_DIG_RADIUS,
   mudflatSkillCharge,
   mudflatNewUnlocks,
@@ -1682,33 +1681,21 @@ test("uses an invisible relative-drag joystick for Mudflat Survivor", async () =
     for (const x of [-4, 6, 9, 6, 12, 4]) { const hole = mudflatPickDigHole(holes, { x, y: 0 }, current); current = hole.id; picked.push(current); }
     assert.deepEqual(picked, [2, 2, 2, 2, 2, 2]);
   }
-  // 바람: 6·7·8단계에서 플레이어를 밀지만, 호미질 중에는 밀지 않는다.
+  // 바람은 의도된 난이도라 호미질 중에도 똑같이 민다(호미질 여부로 바람을 끄는 조건이 없어야 한다).
   {
-    assert.deepEqual(mudflatWindPush(0, 10, 6, false), { x: 0, y: 0 });
-    assert.deepEqual(mudflatWindPush(32, 10, 6, true), { x: 0, y: 0 });
-    for (const [stage, wind] of [[6, 32], [7, 18], [8, 30]]) {
-      assert.equal(mudflatStageProfile(stage).wind, wind);
-      const push = mudflatWindPush(wind, 40, stage, false);
-      assert.ok(Math.abs(Math.hypot(push.x, push.y) - wind) < 1e-9, "미는 속도는 단계의 바람 세기와 같다");
-    }
-    // 원인 재현: 구멍 한가운데에 가만히 서서 2초(조개구멍 호미질 시간)를 보낼 때 구멍에서 멀어진 거리.
-    const drift = (stage, digging) => {
-      const wind = mudflatStageProfile(stage).wind; const player = { x: 0, y: 0 }; let farthest = 0;
-      for (let frame = 0; frame < 120; frame += 1) {
-        const push = mudflatWindPush(wind, 30 + frame / 60, stage, digging);
-        player.x += push.x / 60; player.y += push.y / 60; farthest = Math.max(farthest, Math.hypot(player.x, player.y));
-      }
-      return farthest;
-    };
-    assert.ok(drift(6, false) > MUDFLAT_DIG_RADIUS, "6단계: 밀리면 호미질이 끝나기 전에 반경 밖으로 나간다");
-    assert.ok(drift(8, false) > MUDFLAT_DIG_RADIUS, "8단계: 밀리면 호미질이 끝나기 전에 반경 밖으로 나간다");
-    assert.equal(drift(6, true), 0);
-    assert.equal(drift(8, true), 0);
+    for (const [stage, wind] of [[6, 32], [7, 18], [8, 30]]) assert.equal(mudflatStageProfile(stage).wind, wind);
     const gameSource = await readFile(new URL("../app/mudflat-survivor-game.tsx", import.meta.url), "utf8");
-    assert.match(gameSource, /mudflatWindPush\(stageProfile\.wind, runtime\.elapsed, runtime\.stage, playerDigHoleId !== 0 && runtime\.clamHoles\.some\(\(hole\) => hole\.id === playerDigHoleId\)\);/);
+    assert.match(gameSource, /if \(stageProfile\.wind > 0\) \{\s*const windAngle = Math\.sin\(runtime\.elapsed \/ 8 \+ runtime\.stage\) \* \.7 \+ runtime\.stage \* \.31;\s*runtime\.player\.x \+= Math\.cos\(windAngle\) \* stageProfile\.wind \* dt;\s*runtime\.player\.y \+= Math\.sin\(windAngle\) \* stageProfile\.wind \* dt;\s*\}/);
+    assert.doesNotMatch(gameSource, /mudflatWindPush/);
     assert.match(gameSource, /!inBaseCamp && supervisorCanDig \? mudflatPickDigHole\(runtime\.clamHoles, runtime\.player, playerDigHoleId\) as ClamHole \| null : null;/);
     assert.match(gameSource, /playerDigHoleId = activeClamHole\?\.id \?\? 0;/);
     assert.doesNotMatch(gameSource, /distance < activeClamDistance/);
+    // 돌뒤집개도 하단 기술 칩에 재사용 대기를 표시한다(뒤집은 뒤의 cooldown, 대상이 없어 다시 확인하는 0.12초는 준비 상태).
+    assert.match(gameSource, /\["rocker", \(runtime\) => \(\{ clock: runtime\.rockTurnClock, interval: mudflatRockTurnerStats\(runtime\.levels\.rocker \?\? 1\)\.cooldown, ready: \.12 \}\)\],/);
+    assert.deepEqual([1, 2, 3, 4, 5, 6].map((level) => mudflatRockTurnerStats(level).cooldown), [2, 1.7, 1.4, 1.1, .8, .5]);
+    assert.deepEqual(mudflatSkillCharge(2, 2, .12), { fill: 0, ready: false });
+    assert.deepEqual(mudflatSkillCharge(.1, 2, .12), { fill: .95, ready: true });
+    assert.deepEqual(mudflatSkillCharge(0, 2, .12), { fill: 1, ready: true });
   }
   assert.deepEqual([bot.x, bot.y], [50, 0]);
   assert.equal(mudflatStepToward(bot, { x: 100, y: 0 }, 14, 50), true, "남은 거리 36이 걸음 50 안이면 이번 걸음으로 도착");
