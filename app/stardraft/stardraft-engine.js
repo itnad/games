@@ -285,7 +285,7 @@ export function createStardraftGame({ difficulty = "normal", seed = 20261101, ai
     } else if (!state.sides[side].persona && state.aiSides.includes(side)) {
       const race = state.sides[side].race;
       const personas = Object.values(STW_AI_PERSONAS)
-        .filter((persona) => persona.race === race && !persona.avoid?.includes(state.sides[stwOpponent(side)].race)
+        .filter((persona) => persona.race === race && !persona.avoid?.includes(state.sides[stwOpponent(side)].race) && !persona.rareVs?.includes(state.sides[stwOpponent(side)].race)
           && !((state.difficulty === "easy" || state.difficulty === "beginner") && EASY_EXCLUDED_PERSONAS.includes(persona.id)))
         .map((persona) => persona.id);
       state.sides[side].persona = personas[Math.floor(nextRandom(state) * personas.length)];

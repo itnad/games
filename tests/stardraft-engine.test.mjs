@@ -5809,3 +5809,21 @@ test("스타드래프트 AI: 가스가 넘치고 광물이 모자라면 가스 �
   // 사람 쪽은 손대지 않는다.
   assert.equal(game.sides.player.gasWorkers, undefined);
 });
+
+test("스타드래프트 AI: 뮤탈 저글링은 프로토스 상대로 무작위·학습·정찰 전환에서 고르지 않지만, 오늘의 대전 조건은 그대로다", async () => {
+  const { STW_AI_PERSONAS } = await import("../app/stardraft/stardraft-data.js");
+  const { stwLearnPick } = await import("../app/stardraft/stardraft-learn.js");
+  const { stwDailyChallengeForDate } = await import("../app/stardraft/stardraft-daily.js");
+  assert.deepEqual(STW_AI_PERSONAS.muta.rareVs, ["protoss"]);
+  const picked = (playerRace) => new Set(Array.from({ length: 80 }, (_, seed) => createStardraftGame({ seed: (seed + 1) * 2654435761, aiSides: ["enemy"], races: { player: playerRace, enemy: "zerg" } }).sides.enemy.persona));
+  assert.ok(!picked("protoss").has("muta"), "프로토스 상대로는 무작위로 고르지 않는다");
+  assert.ok(picked("terran").has("muta"), "테란 상대로는 고른다");
+  let state = 1;
+  const rand = () => ((state = (state * 48271) % 2147483647) / 2147483647);
+  assert.ok(!Array.from({ length: 200 }, () => stwLearnPick(null, "zerg", "protoss", rand).persona).includes("muta"), "최상급 학습도 고르지 않는다");
+  // 사람이 직접 고르면 그대로 쓴다.
+  assert.equal(createStardraftGame({ seed: 1, aiSides: ["enemy"], races: { player: "protoss", enemy: "zerg" }, personas: { enemy: "muta" } }).sides.enemy.persona, "muta");
+  // 오늘의 대전(날짜로 정해지는 조건)은 rareVs를 보지 않는다: 프로토스로 하는 날 저그 상대가 뮤탈 저글링인 날이 여전히 있다.
+  const days = Array.from({ length: 400 }, (_, index) => new Date(Date.UTC(2027, 0, 1) + index * 864e5).toISOString().slice(0, 10));
+  assert.ok(days.some((day) => { const challenge = stwDailyChallengeForDate(day, "protoss"); return challenge.races.enemy === "zerg" && challenge.persona === "muta"; }));
+});

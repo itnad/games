@@ -1028,7 +1028,7 @@ test("keeps StarDraft in its own app/stardraft folder as a public mobile game at
   assert.match(stardraftSource, /pixiRef\.current && rendererRef\.current === "ready" && !pausedRef\.current/);
   // 지도를 준비하는 동안 조작 잠금(inert)은 안내막과 같은 상태에서 렌더 중에 바로 셈한다(타이머·ref 없이): 안내막이 걷히는 렌더에서 함께 풀린다.
   assert.match(stardraftSource, /const locked = renderer === "loading";/);
-  assert.equal(stardraftSource.match(/inert=\{locked \|\| undefined\}/g)?.length, 5, "생산 대기열·건물 강제공격·상태 줄·조작 패널·감독 패널을 잠근다");
+  assert.equal(stardraftSource.match(/inert=\{locked \|\| undefined\}/g)?.length, 3, "지도 아래 줄(생산 대기열·정찰 버튼)·조작 패널(건물 강제공격 포함)·감독 패널을 잠근다");
   assert.doesNotMatch(stardraftSource, /className="stw-speed"[^>]*inert/, "일시정지는 로딩 중에도 쓸 수 있다");
   const loadingLockCss = await readFile(new URL("../app/stardraft/stardraft.css", import.meta.url), "utf8");
   assert.match(loadingLockCss, /\.stw-play-shell \[inert\] \{ pointer-events:none; opacity:\.72; \}/);
@@ -1071,8 +1071,18 @@ test("keeps StarDraft in its own app/stardraft folder as a public mobile game at
   assert.match(gameSource, /const SQUAD_COUNTS = \[0, 1, 2, 4\] as const/);
   assert.match(gameSource, /type: "squadMove", units: selected, y: 96, guard: true, post: "home"/);
   assert.match(gameSource, /type: "guardRelease", post: post\.key/);
-  // 공격 목표 토글은 자원 줄에 있고, 바꿔도 고른 부대는 풀리지 않는다.
-  assert.match(gameSource, /<input type="checkbox" checked=\{side\.focus === "buildings"\}[^\n]*\n\s*<span>건물 강제공격<\/span>/);
+  // 전투 화면 배치(2027-01): 맨 위는 ← · 시간과 두 글자 종족 제목 · 일시정지. 생산 대기열은 지도 아래 줄(넘치면 "+n"), 자원·인구·일꾼은 탭 아래 고정 줄.
+  // 부대 지휘는 병력 탭에 늘 펼쳐 두고(병력 탭을 떠나면 고른 부대가 풀린다), 건물 강제공격도 병력 탭의 공격 목표에 있다. 바꿔도 고른 부대는 풀리지 않는다.
+  assert.match(gameSource, /const RACE_SHORT: Record<StwRaceId, string> = \{ protoss: "프토", terran: "테란", zerg: "저그" \}/);
+  assert.match(gameSource, /<strong>\{stwClock\(game\.time\)\}<\/strong><span className="stw-brand">/);
+  assert.match(gameSource, /<\/span><\/div>\n\s*\{\/\* 일시정지: 맨 위 오른쪽\.[^\n]*\n\s*<div className="stw-speed">/);
+  assert.match(gameSource, /<div className="stw-status" inert=\{locked \|\| undefined\}>\s*<div className="stw-status-row">\s*<QueueStrip /);
+  assert.match(gameSource, /const shown = overflow \? items\.slice\(0, fit - 1\) : items;/);
+  assert.match(gameSource, /<nav className="stw-tabs">[\s\S]*?<\/nav>\s*<EconLine game=\{game\} \/>/);
+  assert.match(gameSource, /<ArmyTab game=\{game\} issue=\{issue\} squad=\{squadPanel\} \/>/);
+  assert.match(gameSource, /if \(item\.id !== "army" && selected\.length\) setSelected\(\[\]\)/);
+  assert.match(gameSource, /\[\["fight", "교전 우선"\], \["buildings", "건물 강제공격"\]\]/);
+  assert.doesNotMatch(gameSource, /squadOpen|statusOpen|className="stw-focus"/);
   assert.match(gameSource, /"dropRecall", "focus"\]/);
   assert.doesNotMatch(gameSource, /playerLog\.slice\(-6\)/);
   assert.doesNotMatch(gameSource, /className="stw-attack"|이 부대 출격/);

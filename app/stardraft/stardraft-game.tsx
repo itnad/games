@@ -148,6 +148,8 @@ function unitTags(def: { flying?: boolean; targets?: string; damage?: number }) 
   return tags;
 }
 const RACE_IDS: StwRaceId[] = ["protoss", "terran", "zerg"];
+/** 전투 화면 맨 위 제목에 쓰는 두 글자 종족 이름(“프토 vs 저그”). */
+const RACE_SHORT: Record<StwRaceId, string> = { protoss: "프토", terran: "테란", zerg: "저그" };
 type EnemyRace = StwRaceId | "random";
 const ENEMY_RACE_IDS: EnemyRace[] = ["protoss", "terran", "zerg", "random"];
 type MapChoice = StwMapId | "random";
@@ -476,11 +478,8 @@ export function StardraftGame({ onExit }: { onExit: () => void }) {
   const pixiRef = useRef<StwPixiRenderer | null>(null);
   const sizeRef = useRef({ width: 1, height: 1 });
   const viewRef = useRef<StwView>(stwViewport(1, 1, { zoom: 1, cx: 20, cy: 50 }));
-  // 부대 고르기: 지도 위 "부대" 버튼으로 연 칩에서 유닛 종류를 고르면, 지도 탭이 그 종류만 옮긴다.
-  const [squadOpen, setSquadOpen] = useState(false);
-  // 지도 아래 상태 줄을 펼쳐 정찰 정보 전체와 최근 기록을 본다.
+  // 부대 고르기: 병력 탭의 부대 칩에서 유닛 종류를 고르면, 지도 탭이 그 종류만 옮긴다. 다른 탭으로 가면 풀린다.
   const [squadCount, setSquadCount] = useState<(typeof SQUAD_COUNTS)[number]>(0);
-  const [statusOpen, setStatusOpen] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const selectedRef = useRef<string[]>([]);
   // follow: 전선 따라가기(공격 병력 선두나 집결지를 화면 가운데로). 지도를 끌거나 벌리면 멈추고, 마지막으로 만진 뒤 8초가 지나면 다시 따라간다.
@@ -546,7 +545,6 @@ export function StardraftGame({ onExit }: { onExit: () => void }) {
     if (!pixiRef.current) setRenderer("loading");
     setTab("build");
     setSelected([]);
-    setSquadOpen(false);
     // 이어할 때는 상황을 살필 수 있게 일시정지로 시작한다.
     setPaused(resumed);
     setConfirmExit(false);
@@ -975,8 +973,7 @@ export function StardraftGame({ onExit }: { onExit: () => void }) {
     if (Math.hypot(point.x - gesture.x, point.y - gesture.y) > 10) return;
     const target = stwScreenToMap(viewRef.current, point.x, point.y);
     // 고른 부대가 있으면 그 부대만 옮기고(선택은 그대로 둬 이어서 지휘), 없으면 본대 전체를 옮긴다.
-    // 부대 지휘 패널이 열려 있으면 닫아 지도를 넓힌다. 고른 부대는 건설·생산 같은 다른 조작을 하면 풀린다(issue).
-    if (squadOpen) setSquadOpen(false);
+    // 고른 부대는 건설·생산 같은 다른 조작을 하거나(issue) 병력 탭을 떠나면 풀린다.
     const live = selected.filter((type) => squadCounts.has(type));
     if (live.length) issue({ type: "squadMove", units: live, y: target.y, ...(squadCount ? { count: squadCount } : {}) });
     else {
@@ -1150,13 +1147,10 @@ export function StardraftGame({ onExit }: { onExit: () => void }) {
   const logText = (entry: { side: string; text: string }) => (spectating ? `${watchLabel(game, entry.side === "enemy" ? "enemy" : "player")} · ${entry.text}` : entry.text);
   const watchLog = spectating ? [...playerLog].reverse().find((entry) => game.time - entry.time < 5 * watchSpeed) ?? null : null;
   const mapAlert = [...playerLog].reverse().find((entry) => entry.tone === "danger" && game.time - entry.time < 6) ?? null;
-  const statusLog = [...playerLog].reverse().find((entry) => entry.tone !== "danger" && game.time - entry.time < 5) ?? null;
-  const intel = side.intel;
-  const intelText = intel ? `적 ${stwClock(intel.time)} · ${intelSummary(intel)}` : "적 정보 없음 · 정찰 필요";
-  // 펼친 상태 줄: 정찰 정보 한 줄, 지금 챙길 것(남는 자원·노는 생산 건물·인구·일꾼), 최근 1분의 위험·경고 둘.
-  // 건설 시작·완성이나 내가 내린 명령의 되풀이처럼 이미 아는 기록은 넣지 않는다.
-  const advice = statusAdvice(game);
-  const alerts = [...playerLog].reverse().filter((entry) => (entry.tone === "danger" || entry.tone === "warn") && game.time - entry.time < 60).slice(0, 2);
+  // 지도 위 알림 한 줄: 위험(6초)이 먼저, 없으면 완성·정찰 성공·경고 같은 소식(5초). 내가 내린 명령의 되풀이(order)는 띄우지 않는다.
+  const mapNote = mapAlert ? null : [...playerLog].reverse().find((entry) => (entry.tone === "good" || entry.tone === "warn") && game.time - entry.time < 5) ?? null;
+  // 지금 챙길 것(인구·노는 생산 건물·쌓인 광물·일꾼 생산) 하나: 지도 왼쪽 위에 작게 띄운다.
+  const advice = statusAdvice(game)[0] ?? null;
   const mapScout = stwScoutCheck(game, "player") as StwCheck;
   // 부대 칩: 지금 가진 전투 유닛 종류와 수, 따로 둔 부대면 그 자리.
   // 침투 중인 유닛도 칩에 넣는다(부대 명령으로 침투를 멈추고 옮기거나 물릴 수 있게). 칩에 "침투" 표시.
@@ -1179,8 +1173,6 @@ export function StardraftGame({ onExit }: { onExit: () => void }) {
     for (const unit of members) byType.set(unit.type, (byType.get(unit.type) ?? 0) + 1);
     return { key, y: spot!.y, text: [...byType].map(([type, count]) => `${STW_UNITS[type as keyof typeof STW_UNITS].name} ${count}`).join(" · "), count: members.length };
   }).filter((post) => post.count > 0);
-  // 패널만 닫는다. 고른 부대는 남아 지도를 누르면 계속 그 부대가 움직인다("부대 N" 버튼에 수가 보인다).
-  const closeSquad = () => setSquadOpen(false);
   const toggleSquad = (type: string) => setSelected((current) => (current.includes(type) ? current.filter((item) => item !== type) : [...current, type]));
   const mapScouts = game.units.filter((unit) => unit.side === "player" && unit.group === "scout");
   const walkOps = (game.ops ?? []).filter((op) => op.side === "player" && op.kind === "walk");
@@ -1191,8 +1183,11 @@ export function StardraftGame({ onExit }: { onExit: () => void }) {
       <ThemeFonts theme={theme} />
       <header className="stw-topbar">
         <button type="button" onClick={requestExit} aria-label="전투 나가기">←</button>
-        <div><span className="stw-brand">{game.daily ? `오늘의 대전 · ${STW_DIFFICULTIES[game.difficulty].name}` : game.supervise ? `감독 · ${STW_DIFFICULTIES[game.difficulty].name}` : replaying ? `다시 보기 · ${STW_DIFFICULTIES[game.difficulty].name}` : spectating ? (game.scoutReact ? "AI vs AI · 정찰 대응" : "AI vs AI") : STW_DIFFICULTIES[game.difficulty].name} · {mapOf(game).id === "plain" ? "" : `${mapOf(game).name} · `}{raceOf(game).name} vs {!game.hiddenEnemyRace || intel?.race ? raceOf(game, "enemy").name : "?"}</span><strong>{stwClock(game.time)}</strong></div>
-        {spectating || game.supervise ? null : <QueueStrip game={game} icons={icons} issue={issue} locked={locked} />}
+        <div><strong>{stwClock(game.time)}</strong><span className="stw-brand">{game.daily ? `오늘의 대전 · ${STW_DIFFICULTIES[game.difficulty].name}` : game.supervise ? `감독 · ${STW_DIFFICULTIES[game.difficulty].name}` : replaying ? `다시 보기 · ${STW_DIFFICULTIES[game.difficulty].name}` : spectating ? (game.scoutReact ? "AI vs AI · 정찰 대응" : "AI vs AI") : STW_DIFFICULTIES[game.difficulty].name} · {mapOf(game).id === "plain" ? "" : `${mapOf(game).name} · `}{RACE_SHORT[raceOf(game).id as StwRaceId]} vs {!game.hiddenEnemyRace || side.intel?.race ? RACE_SHORT[raceOf(game, "enemy").id as StwRaceId] : "?"}</span></div>
+        {/* 일시정지: 맨 위 오른쪽. 로딩 중에도 누를 수 있게 잠그지 않는다. */}
+        <div className="stw-speed">
+          <button type="button" onClick={() => setPaused((value) => !value)} aria-label={paused ? "계속하기" : "일시정지"}>{paused ? "▶" : "Ⅱ"}</button>
+        </div>
       </header>
       {spectating ? (
         <section className="stw-hud stw-hud-watch" aria-label="양쪽 인구">
@@ -1200,27 +1195,15 @@ export function StardraftGame({ onExit }: { onExit: () => void }) {
             const used = stwSupply(game, key) as { used: number; cap: number };
             return <span key={key} className={`stw-res stw-watch-chip ${key}`}><i aria-hidden="true" /><b>{watchLabel(game, key)} {used.used}/{used.cap}</b></span>;
           })}
-          <div className="stw-speed">
-            <button type="button" onClick={() => setPaused((value) => !value)} aria-label={paused ? "계속하기" : "일시정지"}>{paused ? "▶" : "Ⅱ"}</button>
-          </div>
         </section>
-      ) : (
+      ) : game.supervise ? (
+      // 감독 모드는 조작 탭이 없어 자원 줄을 지도 위에 그대로 둔다. 일반 경기는 탭 아래 고정 줄(EconLine)에 둔다.
       <section className="stw-hud" aria-label="자원 현황">
         <span className="stw-res minerals"><i aria-hidden="true" /><b>{Math.floor(side.minerals)}</b><em>+{income.minerals}</em></span>
         <span className="stw-res gas"><i aria-hidden="true" /><b>{Math.floor(side.gas)}</b><em>+{income.gas}</em></span>
         <span className={supply.used >= supply.cap ? "stw-res supply full" : "stw-res supply"}><i aria-hidden="true" /><b>{supply.used}/{supply.cap}</b></span>
-        {/* 공격 목표: 전투 중에도 한 번에 바꾸도록 자원 줄에 체크박스로 둔다(병력 탭의 공격 목표와 같은 값). */}
-        {game.supervise ? null : (
-        <label className={side.focus === "buildings" ? "stw-focus active" : "stw-focus"} inert={locked || undefined}>
-          <input type="checkbox" checked={side.focus === "buildings"} onChange={(event) => issue({ type: "focus", mode: event.target.checked ? "buildings" : "fight" })} />
-          <span>건물 강제공격</span>
-        </label>
-        )}
-        <div className="stw-speed">
-          <button type="button" onClick={() => setPaused((value) => !value)} aria-label={paused ? "계속하기" : "일시정지"}>{paused ? "▶" : "Ⅱ"}</button>
-        </div>
       </section>
-      )}
+      ) : null}
       <div className="stw-body">
         <div className="stw-map">
           <div
@@ -1244,6 +1227,8 @@ export function StardraftGame({ onExit }: { onExit: () => void }) {
           {renderer === "failed" ? <p className="stw-map-error">이 기기에서 그래픽을 초기화하지 못했습니다.</p> : null}
           {renderer === "failed" ? <button type="button" className="stw-map-retry" onClick={() => { setRenderer("loading"); setRendererAttempt((value) => value + 1); }}>지도 다시 불러오기</button> : null}
           {mapAlert ? <p key={mapAlert.id} className="stw-map-alert" role="alert">{logText(mapAlert)}</p> : null}
+          {mapNote ? <p key={mapNote.id} className={`stw-map-alert tone-${mapNote.tone}`} role="status">{logText(mapNote)}</p> : null}
+          {advice && !spectating && !game.supervise && !finished && !battleCue?.endsWith("up") ? <p className="stw-map-advice" role="status">{advice}</p> : null}
           {game.finalBattle && !finished ? <p className="stw-final-banner" role="status">최종 결전 · 전원 출격 · 지휘 불가</p> : null}
           {game.lab && !game.finalBattle && !finished && !paused && !locked ? <button type="button" className="stw-lab-final" onClick={() => issue({ type: "finalBattle" })}>최종 결전</button> : null}
           {battleCue && !finished && !paused && renderer === "ready" ? (
@@ -1265,7 +1250,7 @@ export function StardraftGame({ onExit }: { onExit: () => void }) {
             </div>
           ) : null}
         </div>
-        {/* 지도 아래 상태 줄: 진행 기록(최신 하나)·정찰 정보와 정찰 버튼을 지도 밖에 둬 지도를 가리지 않는다. 누르면 펼친다. */}
+        {/* 지도 아래 줄: 지도를 가리지 않게 지도 밖에 둔다(관전은 진행 기록, 감독은 AI의 의도, 일반 경기는 생산 대기열과 정찰 버튼). */}
         {spectating ? (
           <div className="stw-status">
             <div className="stw-status-row">
@@ -1280,16 +1265,10 @@ export function StardraftGame({ onExit }: { onExit: () => void }) {
             </div>
           </div>
         ) : (
-        <div className="stw-status" data-open={statusOpen ? "true" : undefined} inert={locked || undefined}>
+        // 지도 아래 줄: 진행 중인 생산(넘치면 "+n"으로 펼친다)과 정찰 버튼. 생산 대기열이 조작 패널 바로 위에 온다.
+        <div className="stw-status" inert={locked || undefined}>
           <div className="stw-status-row">
-            {/* 부대 지휘: 지도 왼쪽 위에서 지도 밖(엄지가 닿는 상태 줄 왼쪽)으로 옮겼다. 고른 부대 수가 붙는다. */}
-            <button type="button" className={squadOpen ? "stw-status-squad active" : "stw-status-squad"} aria-pressed={squadOpen} onClick={() => (squadOpen ? closeSquad() : setSquadOpen(true))}>
-              부대{selected.length ? <em>{selected.length}</em> : null}
-            </button>
-            <button type="button" className={`stw-status-text tone-${statusLog?.tone ?? "intel"}`} aria-expanded={statusOpen} aria-label={`${statusLog ? statusLog.text : intelText} (누르면 정찰 정보와 기록을 펼칩니다)`} onClick={() => setStatusOpen((value) => !value)}>
-              <span aria-live="polite">{statusLog ? statusLog.text : intelText}</span>
-              <i aria-hidden="true">{statusOpen ? "▾" : "▴"}</i>
-            </button>
+            <QueueStrip game={game} icons={icons} issue={issue} />
             {(["main", "resources"] as const).map((target) => {
               const count = target === "main" ? mapScoutsMain : mapScouts.length - mapScoutsMain;
               const outgoing = mapScouts.filter((unit) => unit.scoutPhase === "out" && (unit.scoutMode === "resources") === (target === "resources")).length;
@@ -1304,35 +1283,26 @@ export function StardraftGame({ onExit }: { onExit: () => void }) {
               );
             })}
           </div>
-          {statusOpen ? (
-            <div className="stw-status-more">
-              {statusLog ? <p>{intelText}</p> : null}
-              <ul>
-                {advice.map((text) => <li key={text} className="tone-advice">{text}</li>)}
-                {alerts.map((entry) => <li key={entry.id} className={`tone-${entry.tone}`}><time>{stwClock(entry.time)}</time>{entry.text}</li>)}
-                {!advice.length && !alerts.length ? <li className="tone-good">챙길 것 없음 · 최근 1분 경고 없음</li> : null}
-              </ul>
-            </div>
-          ) : null}
         </div>
         )}
         {spectating ? <SpectatorPanel game={game} speed={watchSpeed} onSpeed={pickWatchSpeed} /> : game.supervise ? <SupervisorPanel game={game} issue={issue} locked={locked} /> : (
         <section className="stw-panel" aria-label="선택 패널" inert={locked || undefined}>
           <nav className="stw-tabs">
             {TABS.map((item) => (
-              <button key={item.id} type="button" aria-pressed={!squadOpen && tab === item.id} className={!squadOpen && tab === item.id ? "active" : ""} onClick={() => { setTab(item.id); closeSquad(); }}>
+              <button key={item.id} type="button" aria-pressed={tab === item.id} className={tab === item.id ? "active" : ""} onClick={() => { setTab(item.id); if (item.id !== "army" && selected.length) setSelected([]); }}>
                 {item.label}
                 {item.id === "army" && army.rally.length ? <em>{army.rally.length}</em> : null}
               </button>
             ))}
           </nav>
-          {squadOpen ? (
-            // 부대 지휘: 지도를 가리지 않게 아래 패널에 둔다. 탭 내용 대신 나오고 그만큼 패널이 낮아져 지도가 넓어진다.
-            <div className="stw-panel-body stw-squad-panel" role="group" aria-label="부대 고르기">
+          <EconLine game={game} />
+          {(() => {
+            // 부대 지휘: 병력 탭에 늘 펼쳐 둔다(예전에는 상태 줄의 "부대" 버튼으로 열었다).
+            const squadPanel = (
+            <div className="stw-squad-panel" role="group" aria-label="부대 고르기">
               <div className="stw-squad-head">
                 <b>부대 지휘</b>
-                <span>{selected.length ? "지도를 누르면 고른 부대만 그 자리로 갑니다 · 건설·생산 등 다른 조작을 하면 풀립니다" : "옮길 유닛 종류를 고르세요 · 안 고르면 본대 전체가 갑니다"}</span>
-                <button type="button" onClick={closeSquad}>닫기</button>
+                <span>{selected.length ? "지도를 누르면 고른 부대만 그 자리로 갑니다 · 다른 탭으로 가거나 건설·생산 등 다른 조작을 하면 풀립니다" : "옮길 유닛 종류를 고르세요 · 안 고르면 본대 전체가 갑니다"}</span>
               </div>
               <div className="stw-squad-chips">
                 {squadTypes.length ? squadTypes.map(([type, count]) => (
@@ -1379,14 +1349,16 @@ export function StardraftGame({ onExit }: { onExit: () => void }) {
               ) : null}
               <p className="stw-squad-hint">“보낼 수”로 일부만 보내면 그 유닛들은 경비가 되어, 본대 지도 탭에 합쳐지지 않고 “경비 해제”를 누를 때까지 그 자리를 지킵니다. “본진 경비”는 본진 간헐천과 기지 사이 양쪽에 번갈아 세워, 근접 유닛도 광물 줄에 바로 닿습니다. 전체로 보낸 종류는 새 유닛도 그 부대로 갑니다. 지도를 누르면 고른 부대만 그곳까지 싸우며 가서 머뭅니다. 적 본진을 누르면 그 기지를 부수러 갑니다(메딕처럼 무기 없는 유닛만 고르면 적 본진 바로 앞에 섭니다). 침투는 고른 부대가 싸우지 않고 가장자리를 따라 적 광물 줄까지 걸어가 일꾼을 칩니다. 닿은 뒤에는 스스로 물러나지 않고 일꾼이 없으면 기지를 치며, “지금 회수”를 눌러야 걸어서 돌아옵니다. 침투 중에도 칩을 골라 지도를 누르면(뒤쪽은 후퇴) 침투를 멈추고 그 명령을 따릅니다. 따로 옮기는 부대는 길을 막는 아군을 비키게 하며 지나갑니다.</p>
             </div>
-          ) : (
+            );
+            return (
             <div className="stw-panel-body" key={tab}>
               {tab === "build" ? <BuildTab game={game} issue={issue} defenseSpot={defenseSpot} setDefenseSpot={setDefenseSpot} /> : null}
               {tab === "produce" ? <ProduceTab game={game} issue={issue} /> : null}
               {tab === "research" ? <ResearchTab game={game} issue={issue} /> : null}
-              {tab === "army" ? <ArmyTab game={game} issue={issue} /> : null}
+              {tab === "army" ? <ArmyTab game={game} issue={issue} squad={squadPanel} /> : null}
             </div>
-          )}
+            );
+          })()}
         </section>
         )}
       </div>
@@ -1479,14 +1451,33 @@ function queueItems(game: StwState): QueueItem[] {
 }
 
 /** 상단 오른쪽의 생산 현황: 아이콘 칩 한 줄. 테두리가 진행률 링이고, 누르면 아래에 이름·진행률·취소가 뜬다. */
-function QueueStrip({ game, icons, issue, locked = false }: { game: StwState; icons: Record<string, string>; issue: Issue; locked?: boolean }) {
+/** 생산 대기열 칩 한 칸의 너비(칩 40 + 간격 6). 줄에 다 들어가지 않으면 마지막 칸을 "+n"으로 바꾼다. */
+const QUEUE_CHIP_STEP = 46;
+
+function QueueStrip({ game, icons, issue }: { game: StwState; icons: Record<string, string>; issue: Issue }) {
   const [selected, setSelected] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [fit, setFit] = useState(99);
+  const rowRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const row = rowRef.current;
+    if (!row || typeof ResizeObserver === "undefined") return;
+    const measure = () => setFit(Math.max(1, Math.floor((row.clientWidth + 6) / QUEUE_CHIP_STEP)));
+    const observer = new ResizeObserver(measure);
+    observer.observe(row);
+    measure();
+    return () => observer.disconnect();
+  }, []);
   const items = queueItems(game);
   const active = items.find((item) => item.key === selected) ?? null;
+  // 다 들어가면 모두, 넘치면 fit-1칸과 "+n". 펼치면 줄을 바꿔 모두 보인다.
+  const overflow = !expanded && items.length > fit;
+  const shown = overflow ? items.slice(0, fit - 1) : items;
   return (
-    <div className="stw-queue" aria-label="진행 중인 생산" inert={locked || undefined}>
-      <div className="stw-queue-row">
-        {items.map((item) => (
+    <div className="stw-queue" aria-label="진행 중인 생산">
+      <div ref={rowRef} className={expanded ? "stw-queue-row expanded" : "stw-queue-row"}>
+        {!items.length ? <span className="stw-queue-empty">진행 중인 생산 없음</span> : null}
+        {shown.map((item) => (
           <button
             key={item.key}
             type="button"
@@ -1502,6 +1493,8 @@ function QueueStrip({ game, icons, issue, locked = false }: { game: StwState; ic
             {item.mark ? <i>{item.mark}</i> : null}
           </button>
         ))}
+        {overflow ? <button type="button" className="stw-chip stw-chip-more" aria-label={`생산 ${items.length - shown.length}개 더 보기`} aria-expanded={false} onClick={() => setExpanded(true)}><span><b>+{items.length - shown.length}</b></span></button> : null}
+        {expanded && items.length > fit ? <button type="button" className="stw-chip stw-chip-more" aria-label="생산 목록 접기" aria-expanded onClick={() => setExpanded(false)}><span><b>▴</b></span></button> : null}
       </div>
       {active ? (
         <div className="stw-queue-pop" role="dialog" aria-label={`${active.title} 취소`}>
@@ -1524,6 +1517,26 @@ function Card({ title, sub, note, disabled, onClick, tone, badge }: { title: str
   );
 }
 
+/** 탭 아래 고정 줄: 자원·인구와 일꾼 배치. 어느 탭에서나 보인다(예전에는 자원은 지도 위, 일꾼은 경제 탭 첫 줄에 있었다). */
+function EconLine({ game }: { game: StwState }) {
+  const side = game.sides.player;
+  const race = raceOf(game);
+  const supply = stwSupply(game, "player") as { used: number; cap: number };
+  const income = stwIncome(game, "player") as { minerals: number; gas: number };
+  const split = stwWorkerSplit(game, "player") as { gas: number; main: number; natural: number; idle: number };
+  const bases = stwOwnBuildings(game, "player", race.base);
+  return (
+    <div className="stw-econ" aria-label="자원 현황">
+      <span className="stw-res minerals"><i aria-hidden="true" /><b>{Math.floor(side.minerals)}</b><em>+{income.minerals}</em></span>
+      <span className="stw-res gas"><i aria-hidden="true" /><b>{Math.floor(side.gas)}</b><em>+{income.gas}</em></span>
+      <span className={supply.used >= supply.cap ? "stw-res supply full" : "stw-res supply"}><i aria-hidden="true" /><b>{supply.used}/{supply.cap}</b></span>
+      <p className="stw-workers">
+        {STW_UNITS[race.worker].name} {side.probes} · 본진 {split.main}/{STW_ECONOMY.fullSaturation}{bases.length > 1 ? ` · 앞마당 ${split.natural}/${STW_ECONOMY.fullSaturation}` : ""} · 가스 {split.gas}{split.idle ? ` · 남는 ${split.idle}` : ""}
+      </p>
+    </div>
+  );
+}
+
 const DEFENSE_SPOTS: { id: StwDefenseSpot; name: string; note: string }[] = [
   { id: "front", name: "전방", note: "앞마당(없으면 본진 앞줄)부터" },
   { id: "rear", name: "후방", note: "본진 광물 줄 좌우부터 · 드랍 막기" },
@@ -1534,14 +1547,10 @@ function BuildTab({ game, issue, defenseSpot, setDefenseSpot }: { game: StwState
   const worker = STW_UNITS[race.worker];
   const baseDef = STW_BUILDINGS[race.base];
   const bases = stwOwnBuildings(game, "player", race.base);
-  const split = stwWorkerSplit(game, "player") as { gas: number; main: number; natural: number; idle: number };
   const probe = stwProbeCheck(game, "player") as StwCheck;
   const queued = bases.reduce((sum, nexus) => sum + (nexus as { queue: unknown[] }).queue.length, 0);
   return (
     <div className="stw-tab">
-      <p className="stw-workers">
-        {worker.name} {game.sides.player.probes} · 본진 {split.main}/{STW_ECONOMY.fullSaturation}{bases.length > 1 ? ` · 앞마당 ${split.natural}/${STW_ECONOMY.fullSaturation}` : ""} · 가스 {split.gas}{split.idle ? ` · 남는 ${split.idle}` : ""}
-      </p>
       <div className="stw-defense-spot" role="group" aria-label="방어 건물 위치">
         <span>방어 건물</span>
         {DEFENSE_SPOTS.map((item) => (
@@ -1653,7 +1662,7 @@ function ResearchTab({ game, issue }: { game: StwState; issue: Issue }) {
   );
 }
 
-function ArmyTab({ game, issue }: { game: StwState; issue: Issue }) {
+function ArmyTab({ game, issue, squad }: { game: StwState; issue: Issue; squad: React.ReactNode }) {
   const side = game.sides.player;
   const army = stwArmy(game, "player");
   const scout = stwScoutCheck(game, "player") as StwCheck;
@@ -1684,20 +1693,33 @@ function ArmyTab({ game, issue }: { game: StwState; issue: Issue }) {
         <div><small>대기 병력</small><b>{army.rally.length}</b><span>{armyText(Object.fromEntries(ARMY_IDS.map((type) => [type, count(army.rally, type)])))}</span></div>
         <div><small>공격 병력</small><b>{army.attack.length}</b><span>{armyText(Object.fromEntries(ARMY_IDS.map((type) => [type, count(army.attack, type)])))}</span></div>
       </div>
+      {/* 정찰 요약: 출격을 정하는 병력 탭 맨 위에 둔다(예전에는 지도 아래 상태 줄). */}
+        <div className="stw-intel">
+          {intel ? (
+            <>
+              <b>{stwClock(intel.time)} 정찰 기준{intel.race ? ` · ${STW_RACES[intel.race].name}` : ""}</b>
+              <span>건물: {Object.entries(intel.buildings).map(([type, value]) => `${STW_BUILDINGS[type as keyof typeof STW_BUILDINGS].name} ${value}`).join(", ")}</span>
+              <span>병력: {armyText(intel.units)}</span>
+              <span>연구: {intel.research.length ? intel.research.map((item) => `${STW_RESEARCH[item.id].name}${item.status === "running" ? "(진행 중)" : ""}`).join(", ") : "없음"}</span>
+            </>
+          ) : <span>아직 적 본진을 보지 못했습니다. 정찰을 보내면 적의 테크와 병력 구성을 알 수 있습니다.</span>}
+        </div>
+      {squad}
+      {/* 공격 목표: 전투 중에 한 번에 바꾸도록 부대 지휘 바로 아래에 둔다(예전에는 맨 위 자원 줄의 체크박스). */}
+      <h3 className="stw-section">공격 목표</h3>
+      <div className="stw-segment two">
+        {([["fight", "교전 우선"], ["buildings", "건물 강제공격"]] as [StwFocus, string][]).map(([mode, label]) => (
+          <button key={mode} type="button" className={(side.focus ?? "fight") === mode ? "active" : ""} aria-pressed={(side.focus ?? "fight") === mode} onClick={() => issue({ type: "focus", mode })}>{label}</button>
+        ))}
+      </div>
+      <p className="stw-hint">{(side.focus ?? "fight") === "fight"
+        ? "교전 우선: 맞으면 때린 적과 방어 건물에게 반격하고, 싸울 수 있는 적을 먼저 친 뒤 건물을 깹니다."
+        : "건물 강제공격: 맞아도 무시하고 근처 건물부터 깹니다(세워 둔 병력은 그 자리 12칸 안의 건물). 칠 건물이 없을 때만 유닛과 싸웁니다. 메딕·하이템플러 같은 지원 유닛, 시즈 탱크·러커, 경비, 수송 작전 병력은 따르지 않습니다."}</p>
       <h3 className="stw-section">병력 이동</h3>
       <p className="stw-hint">지도를 톡 누르면 누른 곳까지 싸우며 가서 그 자리에 머물며 근처 적과 싸웁니다. 병력보다 뒤쪽을 누르면 교전을 끊고 물러나고, 적 본진을 누르면 그 기지를 다 부술 때까지 싸웁니다. 기지에 적이 들어오면 저절로 막으러 가지 않으니, 그쪽을 누르거나 “본진 수비”를 누르세요.</p>
       <div className="stw-recall">
         <button type="button" disabled={!army.rally.length && !army.attack.length} onClick={() => issue({ type: "move", y: homeY(game) })}>본진 수비<small>전원 본진 앞으로</small></button>
         <button type="button" disabled={!army.attack.length} onClick={() => issue({ type: "retreat" })}>후퇴<small>공격 병력을 집결지로</small></button>
-      </div>
-      <h3 className="stw-section">공격 목표</h3>
-      <p className="stw-hint">{(side.focus ?? "fight") === "fight"
-        ? "교전 우선: 맞으면 때린 적과 방어 건물에게 반격하고, 싸울 수 있는 적을 먼저 친 뒤 건물을 깹니다. 맨 위 자원 줄의 “건물 강제공격” 체크로도 바로 바꿉니다."
-        : "건물 우선: 맞아도 무시하고 근처 건물부터 깹니다(세워 둔 병력은 그 자리 12칸 안의 건물). 칠 건물이 없을 때만 유닛과 싸웁니다. 메딕·하이템플러 같은 지원 유닛, 시즈 탱크·러커, 경비, 수송 작전 병력은 따르지 않습니다. 맨 위 자원 줄의 “건물 강제공격” 체크로도 바로 바꿉니다."}</p>
-      <div className="stw-segment two">
-        {([["fight", "교전 우선"], ["buildings", "건물 우선"]] as [StwFocus, string][]).map(([mode, label]) => (
-          <button key={mode} type="button" className={(side.focus ?? "fight") === mode ? "active" : ""} aria-pressed={(side.focus ?? "fight") === mode} onClick={() => issue({ type: "focus", mode })}>{label}</button>
-        ))}
       </div>
       <h3 className="stw-section">자동 출격</h3>
       <p className="stw-hint">집결지에 모인 전투 병력이 이 수에 이르면 자동으로 출격합니다. &quot;즉시&quot;는 생산되는 대로 바로 내보냅니다. 옵저버·오버로드 같은 지원 유닛은 세지 않습니다.</p>
@@ -1772,16 +1794,6 @@ function ArmyTab({ game, issue }: { game: StwState; issue: Issue }) {
           <Card title="자원 정찰" sub={`${workerName} 1기 잠시 이탈`} badge={scoutingResources ? `정찰 중 ${scoutingResources}` : undefined} note={scout.ok ? "적 앞마당과 광물 줄을 돌며 일꾼·가스·확장 확인" : scout.reason} disabled={!scout.ok} onClick={() => issue({ type: "scout", target: "resources" })} />
         </div>
         {scoutsOut ? <Card title="정찰 되돌리기" sub={`가는 중 ${scoutsOut}기`} note="가는 중인 정찰 일꾼을 모두 불러들입니다 · 지도 정찰 버튼 옆 ↩는 가장 최근 1기" onClick={() => issue({ type: "scoutRecall", all: true }, `정찰 일꾼 ${scoutsOut}기를 되돌립니다.`)} /> : null}
-        <div className="stw-intel">
-          {intel ? (
-            <>
-              <b>{stwClock(intel.time)} 정찰 기준{intel.race ? ` · ${STW_RACES[intel.race].name}` : ""}</b>
-              <span>건물: {Object.entries(intel.buildings).map(([type, value]) => `${STW_BUILDINGS[type as keyof typeof STW_BUILDINGS].name} ${value}`).join(", ")}</span>
-              <span>병력: {armyText(intel.units)}</span>
-              <span>연구: {intel.research.length ? intel.research.map((item) => `${STW_RESEARCH[item.id].name}${item.status === "running" ? "(진행 중)" : ""}`).join(", ") : "없음"}</span>
-            </>
-          ) : <span>아직 적 본진을 보지 못했습니다. 정찰을 보내면 적의 테크와 병력 구성을 알 수 있습니다.</span>}
-        </div>
       </div>
     </div>
   );
