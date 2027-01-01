@@ -175,6 +175,9 @@ import {
   MUDFLAT_BOSS_SPAWN_SECONDS,
   MUDFLAT_BOSS_EARLY_SPAWN_SECONDS,
   mudflatStepToward,
+  mudflatPickDigHole,
+  mudflatWindPush,
+  MUDFLAT_DIG_RADIUS,
   mudflatSkillCharge,
   mudflatNewUnlocks,
   mudflatHitFamily,
@@ -1662,6 +1665,51 @@ test("uses an invisible relative-drag joystick for Mudflat Survivor", async () =
   // 14.0000001px처럼 부동소수점으로 "도착 직전"에 머무는 상태가 생기지 않아야 한다(감독 로그에서 로봇이 구멍 앞에 서서 파지 않던 원인).
   const bot = { x: 0, y: 0, facing: 1 };
   assert.equal(mudflatStepToward(bot, { x: 100, y: 0 }, 14, 50), false);
+  // 호미질 대상 고르기: 반경(48px) 안에서 가장 가까운 구멍을 고르되, 파던 구멍이 반경 안에 있으면 그 구멍을 계속 판다.
+  {
+    assert.equal(MUDFLAT_DIG_RADIUS, 48);
+    const holes = [{ id: 1, x: 30, y: 0 }, { id: 2, x: -20, y: 0 }, { id: 3, x: 200, y: 0 }];
+    const at = { x: 0, y: 0 };
+    assert.equal(mudflatPickDigHole(holes, at).id, 2, "파던 구멍이 없으면 가장 가까운 구멍");
+    assert.equal(mudflatPickDigHole(holes, at, 1).id, 1, "파던 구멍이 반경 안이면 더 가까운 구멍이 있어도 계속 판다");
+    assert.equal(mudflatPickDigHole(holes, at, 3).id, 2, "파던 구멍이 반경 밖이면 가장 가까운 구멍으로 바꾼다");
+    assert.equal(mudflatPickDigHole(holes, at, 99).id, 2, "파던 구멍이 사라졌으면 가장 가까운 구멍");
+    assert.equal(mudflatPickDigHole(holes, { x: 78, y: 0 }).id, 1, "정확히 48px는 반경 안");
+    assert.equal(mudflatPickDigHole(holes, { x: 78.5, y: 0 }), null, "48px를 넘으면 파지 않는다");
+    assert.equal(mudflatPickDigHole([], at), null);
+    // 구멍 두 개 사이를 오가도 대상이 바뀌지 않는다(예전에는 바뀔 때마다 진행이 0으로 돌아갔다).
+    let current = 0; const picked = [];
+    for (const x of [-4, 6, 9, 6, 12, 4]) { const hole = mudflatPickDigHole(holes, { x, y: 0 }, current); current = hole.id; picked.push(current); }
+    assert.deepEqual(picked, [2, 2, 2, 2, 2, 2]);
+  }
+  // 바람: 6·7·8단계에서 플레이어를 밀지만, 호미질 중에는 밀지 않는다.
+  {
+    assert.deepEqual(mudflatWindPush(0, 10, 6, false), { x: 0, y: 0 });
+    assert.deepEqual(mudflatWindPush(32, 10, 6, true), { x: 0, y: 0 });
+    for (const [stage, wind] of [[6, 32], [7, 18], [8, 30]]) {
+      assert.equal(mudflatStageProfile(stage).wind, wind);
+      const push = mudflatWindPush(wind, 40, stage, false);
+      assert.ok(Math.abs(Math.hypot(push.x, push.y) - wind) < 1e-9, "미는 속도는 단계의 바람 세기와 같다");
+    }
+    // 원인 재현: 구멍 한가운데에 가만히 서서 2초(조개구멍 호미질 시간)를 보낼 때 구멍에서 멀어진 거리.
+    const drift = (stage, digging) => {
+      const wind = mudflatStageProfile(stage).wind; const player = { x: 0, y: 0 }; let farthest = 0;
+      for (let frame = 0; frame < 120; frame += 1) {
+        const push = mudflatWindPush(wind, 30 + frame / 60, stage, digging);
+        player.x += push.x / 60; player.y += push.y / 60; farthest = Math.max(farthest, Math.hypot(player.x, player.y));
+      }
+      return farthest;
+    };
+    assert.ok(drift(6, false) > MUDFLAT_DIG_RADIUS, "6단계: 밀리면 호미질이 끝나기 전에 반경 밖으로 나간다");
+    assert.ok(drift(8, false) > MUDFLAT_DIG_RADIUS, "8단계: 밀리면 호미질이 끝나기 전에 반경 밖으로 나간다");
+    assert.equal(drift(6, true), 0);
+    assert.equal(drift(8, true), 0);
+    const gameSource = await readFile(new URL("../app/mudflat-survivor-game.tsx", import.meta.url), "utf8");
+    assert.match(gameSource, /mudflatWindPush\(stageProfile\.wind, runtime\.elapsed, runtime\.stage, playerDigHoleId !== 0 && runtime\.clamHoles\.some\(\(hole\) => hole\.id === playerDigHoleId\)\);/);
+    assert.match(gameSource, /!inBaseCamp && supervisorCanDig \? mudflatPickDigHole\(runtime\.clamHoles, runtime\.player, playerDigHoleId\) as ClamHole \| null : null;/);
+    assert.match(gameSource, /playerDigHoleId = activeClamHole\?\.id \?\? 0;/);
+    assert.doesNotMatch(gameSource, /distance < activeClamDistance/);
+  }
   assert.deepEqual([bot.x, bot.y], [50, 0]);
   assert.equal(mudflatStepToward(bot, { x: 100, y: 0 }, 14, 50), true, "남은 거리 36이 걸음 50 안이면 이번 걸음으로 도착");
   assert.equal(Math.round(Math.hypot(100 - bot.x, bot.y) * 1e6) / 1e6, 14);
@@ -2675,7 +2723,7 @@ test("uses an invisible relative-drag joystick for Mudflat Survivor", async () =
   assert.match(source, /appendSupervisorEvent\("hoe-bot-harvested"/);
   assert.match(source, /const botsResting = inBaseCamp \|\| runtime\.elapsed >= MUDFLAT_RUN_SECONDS \|\| tutorialActiveAtFrame;/);
   assert.match(source, /clamHoles: runtime\.clamHoles\.filter\(\(hole\) => !runtime\.hoeBots\.some\(\(unit\) => unit\.targetHoleId === hole\.id\)\),/);
-  assert.match(source, /const diggingHole = runtime\.clamHoles\.find\(\(hole\) => hole\.progress > 0 && Math\.hypot\(hole\.x - runtime\.player\.x, hole\.y - runtime\.player\.y\) <= 48\);/);
+  assert.match(source, /const diggingHole = playerDigHoleId \? runtime\.clamHoles\.find\(\(hole\) => hole\.id === playerDigHoleId && hole\.progress > 0 && Math\.hypot\(hole\.x - runtime\.player\.x, hole\.y - runtime\.player\.y\) <= MUDFLAT_DIG_RADIUS\) : undefined;/);
   assert.match(source, /drawHoeBot\(context, point\.x, point\.y, unit\.phase, unit\.digClock, actionTime, unit\.facing\)/);
   assert.match(source, /digsCompleted: runtime\.digsCompleted,/);
   // 기술 인벤토리: 원정은 skillInventory/activeSkills를 들고 다니고 levels에는 활성 기술만 남긴다.

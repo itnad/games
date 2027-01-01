@@ -183,6 +183,9 @@ import {
   MUDFLAT_SHOCK_SECONDS,
   mudflatBossHpMultiplier,
   mudflatStepToward,
+  mudflatPickDigHole,
+  mudflatWindPush,
+  MUDFLAT_DIG_RADIUS,
   MUDFLAT_NORMAL_CREATURE_HP_MULTIPLIER,
   MUDFLAT_NORMAL_BOSS_HP_MULTIPLIER,
   mudflatSkillCharge,
@@ -3987,6 +3990,8 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
 
     // 불구덩이 중복 피해 방지용: 해산물 id → 마지막으로 불구덩이 피해를 받은 원정 시각. 구덩이가 모두 꺼지면 비운다.
     const firePitHitAt = new Map<number, number>();
+    // 플레이어가 지금 파고 있는 구멍. 파던 구멍을 계속 파게 하고, 호미질 중 바람에 밀리지 않게 하는 데 쓴다(저장하지 않음).
+    let playerDigHoleId = 0;
     const update = (dt: number, width: number, height: number) => {
       // 같이 하기에서는 한 사람이 멈춰도 세상이 멈추지 않는다. 기술 선택·일시정지 중에는 내 캐릭터만 멈추고 피해를 받지 않는다(coopHold).
       const coop = coopRef.current;
@@ -4222,11 +4227,9 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
       const speed = (tide.active ? runtime.player.speed * tide.speedMultiplier : regularSpeed) * deepMudSlow * stuckSlow;
       if (supervisorRef.current) supervisorDecisionRef.current.playerSpeed = speed;
       runtime.player.x += inputX * speed * dt; runtime.player.y += inputY * speed * dt;
-      if (stageProfile.wind > 0) {
-        const windAngle = Math.sin(runtime.elapsed / 8 + runtime.stage) * .7 + runtime.stage * .31;
-        runtime.player.x += Math.cos(windAngle) * stageProfile.wind * dt;
-        runtime.player.y += Math.sin(windAngle) * stageProfile.wind * dt;
-      }
+      // 호미질 중(직전 프레임에 구멍을 파고 있었고 그 구멍이 남아 있음)에는 바람에 밀리지 않는다.
+      const windPush = mudflatWindPush(stageProfile.wind, runtime.elapsed, runtime.stage, playerDigHoleId !== 0 && runtime.clamHoles.some((hole) => hole.id === playerDigHoleId));
+      runtime.player.x += windPush.x * dt; runtime.player.y += windPush.y * dt;
       if (tide.guideVisible && !runtime.baseCampGuideShown) {
         runtime.baseCamp = mudflatReturnCampPosition(runtime.player, width, height, baseCampDimensions(runtime.stage));
         runtime.baseCampGuideShown = true;
@@ -4625,13 +4628,10 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
         if ("vibrate" in navigator) navigator.vibrate(22);
       }
 
-      let activeClamHole: ClamHole | null = null;
-      let activeClamDistance = Infinity;
       const supervisorCanDig = !supervisorRef.current || mudflatSupervisorCanDig(supervisorDecisionRef.current);
-      for (const hole of runtime.clamHoles) {
-        const distance = Math.hypot(hole.x - runtime.player.x, hole.y - runtime.player.y);
-        if (!inBaseCamp && supervisorCanDig && distance <= 48 && distance < activeClamDistance) { activeClamHole = hole; activeClamDistance = distance; }
-      }
+      // 파던 구멍이 반경 안에 있으면 그 구멍을 계속 판다(더 가까운 구멍이 생겨도 진행을 버리지 않는다).
+      const activeClamHole: ClamHole | null = !inBaseCamp && supervisorCanDig ? mudflatPickDigHole(runtime.clamHoles, runtime.player, playerDigHoleId) as ClamHole | null : null;
+      playerDigHoleId = activeClamHole?.id ?? 0;
       const botHoleIds = new Set(runtime.hoeBots.filter((unit) => unit.phase === "dig").map((unit) => unit.targetHoleId));
       for (const hole of runtime.clamHoles) {
         if (hole !== activeClamHole && !botHoleIds.has(hole.id)) hole.progress = 0;
@@ -4651,7 +4651,8 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
             () => sequenceRef.current++, showCatchFullMessage, celebratePearl,
           );
           if (supervisorRef.current) appendSupervisorEvent("hole-harvested", `${activeClamHole.kind === "gaebul" ? "개불 숨구멍" : "조개구멍"} · ${reward.name}`, runtime);
-          runtime.clamHoles = runtime.clamHoles.filter((hole) => hole.id !== activeClamHole?.id);
+          runtime.clamHoles = runtime.clamHoles.filter((hole) => hole.id !== activeClamHole.id);
+          playerDigHoleId = 0;
           runtime.digsCompleted += 1;
           if (runtime.mode === "normal" && runtime.digsCompleted === MUDFLAT_HOE_BOT_UNLOCK_DIGS) runtime.discoveryMessageLife = 3;
           if (reward.id !== MUDFLAT_PEARL.id && "vibrate" in navigator) navigator.vibrate([18, 25, 35]);
@@ -5740,7 +5741,7 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
           context.restore();
         }
       }
-      const diggingHole = runtime.clamHoles.find((hole) => hole.progress > 0 && Math.hypot(hole.x - runtime.player.x, hole.y - runtime.player.y) <= 48);
+      const diggingHole = playerDigHoleId ? runtime.clamHoles.find((hole) => hole.id === playerDigHoleId && hole.progress > 0 && Math.hypot(hole.x - runtime.player.x, hole.y - runtime.player.y) <= MUDFLAT_DIG_RADIUS) : undefined;
       if (diggingHole) drawClamDigging(context, { x: width / 2, y: height / 2 }, screenPoint(diggingHole), diggingHole.progress / (diggingHole.kind === "gaebul" ? GAEBUL_DIG_SECONDS : CLAM_DIG_SECONDS));
       for (const label of runtime.floatTexts) {
         const point = screenPoint(label); context.save(); context.globalAlpha = Math.min(1, label.life * 2.5);
