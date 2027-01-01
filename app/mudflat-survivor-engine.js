@@ -527,6 +527,30 @@ export function mudflatSkillCharge(clock = 0, interval = Infinity, readyWindow =
   return { fill: Math.max(0, Math.min(1, 1 - remaining / interval)), ready: remaining <= readyWindow };
 }
 
+// 호미질 규칙. 구멍 중심에서 이 거리 안에 있으면 그 구멍을 판다.
+export const MUDFLAT_DIG_RADIUS = 48;
+
+// 이번 프레임에 팔 구멍을 고른다. 파던 구멍(currentId)이 아직 반경 안에 있으면 그 구멍을 계속 파고, 아니면 가장 가까운 구멍을 고른다.
+// 가까운 구멍 두 개 사이에서 조금만 움직여도 대상이 바뀌어 진행이 처음부터 다시 시작되던 것을 막는다.
+export function mudflatPickDigHole(holes, player, currentId = 0, radius = MUDFLAT_DIG_RADIUS) {
+  let nearest = null; let nearestDistance = Infinity;
+  for (const hole of holes ?? []) {
+    const distance = Math.hypot(hole.x - player.x, hole.y - player.y);
+    if (!(distance <= radius)) continue;
+    if (currentId && hole.id === currentId) return hole;
+    if (distance < nearestDistance) { nearest = hole; nearestDistance = distance; }
+  }
+  return nearest;
+}
+
+// 바람이 플레이어를 미는 속도(px/초). 호미질 중에는 호미를 갯벌에 박고 버티므로 밀리지 않는다.
+// 밀리게 두면 6·8단계(초당 약 30px)에서는 가만히 서서 2초짜리 호미질을 끝낼 수 없다(1.5초쯤에 반경 밖으로 나가 진행이 사라짐).
+export function mudflatWindPush(wind = 0, elapsed = 0, stage = 1, digging = false) {
+  if (!(wind > 0) || digging) return { x: 0, y: 0 };
+  const angle = Math.sin(elapsed / 8 + stage) * .7 + stage * .31;
+  return { x: Math.cos(angle) * wind, y: Math.sin(angle) * wind };
+}
+
 // 호미봇 한 걸음. unit을 target 쪽으로 최대 maxStep만큼 옮기고, stopDistance 안에 들어오면(또는 이번 걸음으로 들어올 수 있으면)
 // 딱 그 거리에 멈춰 세우고 true를 돌려준다. 부동소수점 때문에 14.0000001px에서 영원히 "도착 직전"에 머무는 일을 막는다.
 export function mudflatStepToward(unit, target, stopDistance = 0, maxStep = 0) {
