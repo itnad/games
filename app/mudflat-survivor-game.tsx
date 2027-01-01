@@ -1765,58 +1765,170 @@ function drawHoeBot(context: CanvasRenderingContext2D, x: number, y: number, pha
 }
 
 // 파이어볼: 주황 불덩이와 노란 심지, 뒤로 흔들리는 꼬리 3개, 옅은 빛무리.
-// 불구덩이: 그을린 바닥 위에 주황 불길이 일렁인다. 0.15초 동안 번지고 마지막 0.3초 동안 꺼진다.
-function drawFirePit(context: CanvasRenderingContext2D, x: number, y: number, radius: number, age: number, life: number, time: number) {
-  const fade = Math.min(1, age / .15) * Math.min(1, Math.max(0, (life - age) / .3));
-  const flicker = Math.sin(time * 22 + x * .05);
+// 마법 효과 공용: 빛 번짐 그림. 색마다 한 번만 만들어 두고 늘려 그린다(프레임마다 그라데이션을 새로 만들지 않는다).
+const FX_GLOW_SPRITES = new Map<string, HTMLCanvasElement>();
+function drawGlow(context: CanvasRenderingContext2D, x: number, y: number, radius: number, rgb: string, alpha: number, squash = 1) {
+  if (alpha <= .005 || radius <= .5) return;
+  let sprite = FX_GLOW_SPRITES.get(rgb);
+  if (!sprite) {
+    if (typeof document === "undefined") return;
+    sprite = document.createElement("canvas"); sprite.width = 64; sprite.height = 64;
+    const spriteContext = sprite.getContext("2d"); if (!spriteContext) return;
+    const gradient = spriteContext.createRadialGradient(32, 32, 0, 32, 32, 32);
+    gradient.addColorStop(0, `rgba(${rgb},1)`); gradient.addColorStop(.22, `rgba(${rgb},.62)`); gradient.addColorStop(.55, `rgba(${rgb},.18)`); gradient.addColorStop(1, `rgba(${rgb},0)`);
+    spriteContext.fillStyle = gradient; spriteContext.fillRect(0, 0, 64, 64);
+    FX_GLOW_SPRITES.set(rgb, sprite);
+  }
+  const previousAlpha = context.globalAlpha;
+  context.globalAlpha = previousAlpha * Math.min(1, alpha);
+  context.drawImage(sprite, x - radius, y - radius * squash, radius * 2, radius * 2 * squash);
+  context.globalAlpha = previousAlpha;
+}
+// 효과 모양을 흔드는 결정적 잡음(0~1). 화면 연출 전용이며 게임 판정에는 쓰지 않는다.
+function fxNoise(seed: number) {
+  const value = Math.sin(seed * 127.1 + 311.7) * 43758.5453;
+  return value - Math.floor(value);
+}
+// 위로 솟는 불꽃 한 가닥: 밑동 폭 halfWidth, 높이 height, 끝이 lean만큼 옆으로 휜다.
+function fillFlameTongue(context: CanvasRenderingContext2D, baseX: number, baseY: number, halfWidth: number, height: number, lean: number) {
+  context.beginPath(); context.moveTo(baseX - halfWidth, baseY);
+  context.quadraticCurveTo(baseX - halfWidth * .95, baseY - height * .5, baseX + lean, baseY - height);
+  context.quadraticCurveTo(baseX + halfWidth * .95, baseY - height * .5, baseX + halfWidth, baseY);
+  context.quadraticCurveTo(baseX, baseY + halfWidth * .55, baseX - halfWidth, baseY);
+  context.fill();
+}
+
+// 불구덩이: 그을린 바닥 위에 달궈진 숯불이 깔리고 불꽃 여러 가닥이 일렁이며 불티가 날아오른다.
+// 생길 때 0.28초 동안 터지는 섬광과 퍼지는 고리가 보이고, 마지막 0.3초 동안 불꽃이 잦아든다.
+function drawFirePit(context: CanvasRenderingContext2D, x: number, y: number, radius: number, age: number, life: number, time: number, seed = 0) {
+  const ignite = Math.min(1, age / .16);
+  const fade = Math.min(1, Math.max(0, (life - age) / .3));
+  const power = ignite * fade;
+  const depth = radius * .62;
   context.save(); context.translate(x, y);
-  context.globalAlpha = .34 * fade; context.fillStyle = "#3a1c10";
-  context.beginPath(); context.ellipse(0, 0, radius, radius * .72, 0, 0, Math.PI * 2); context.fill();
-  context.globalAlpha = .5 * fade; context.fillStyle = "#ff7a2a";
-  context.beginPath(); context.ellipse(0, 0, radius * (.78 + flicker * .04), radius * .72 * (.78 + flicker * .04), 0, 0, Math.PI * 2); context.fill();
-  context.globalAlpha = .62 * fade; context.fillStyle = "#ffc45c";
-  context.beginPath(); context.ellipse(0, 0, radius * (.42 - flicker * .05), radius * .72 * (.42 - flicker * .05), 0, 0, Math.PI * 2); context.fill();
-  context.globalAlpha = .85 * fade; context.fillStyle = "#ffe08a";
-  for (let index = 0; index < 5; index += 1) {
-    const angle = index * Math.PI * 2 / 5 + x * .01;
-    const reach = radius * .5; const lick = 7 + Math.sin(time * 16 + index * 1.9) * 3;
-    const baseX = Math.cos(angle) * reach; const baseY = Math.sin(angle) * reach * .72;
-    context.beginPath(); context.moveTo(baseX - 4, baseY); context.quadraticCurveTo(baseX, baseY - lick * 2, baseX + 4, baseY); context.fill();
+  context.globalAlpha = .55 * Math.min(1, age / .08) * Math.max(.25, fade); context.fillStyle = "#1c0e09";
+  context.beginPath(); context.ellipse(0, 3, radius * 1.04, depth * 1.04, 0, 0, Math.PI * 2); context.fill();
+  context.globalAlpha = .6 * power; context.fillStyle = "#7d1f0e";
+  context.beginPath(); context.ellipse(0, 2, radius * .9, depth * .9, 0, 0, Math.PI * 2); context.fill();
+  const ember = .56 + Math.sin(time * 9 + seed) * .05;
+  context.globalAlpha = .5 * power; context.fillStyle = "#e4561b";
+  context.beginPath(); context.ellipse(0, 2, radius * ember, depth * ember, 0, 0, Math.PI * 2); context.fill();
+  context.globalAlpha = 1; context.globalCompositeOperation = "lighter";
+  drawGlow(context, 0, 0, radius * 1.7, "255,120,40", .6 * power, .68);
+  drawGlow(context, 0, 2, radius * .8, "255,214,120", .7 * power, .62);
+  // 불꽃 가닥: 바깥 고리 6가닥과 가운데 3가닥. 뒤쪽(위)부터 그려 앞쪽이 덮는다.
+  const tongues: Array<{ baseX: number; baseY: number; index: number; center: boolean }> = [];
+  for (let index = 0; index < 9; index += 1) {
+    const center = index >= 6;
+    const angle = (center ? index * 2.1 : index / 6 * Math.PI * 2) + seed * .7;
+    const reach = center ? radius * .2 : radius * .6;
+    tongues.push({ baseX: Math.cos(angle) * reach, baseY: Math.sin(angle) * reach * .62 + 3, index, center });
+  }
+  tongues.sort((left, right) => left.baseY - right.baseY);
+  for (const tongue of tongues) {
+    const wave = Math.sin(time * (9 + tongue.index % 4 * 1.7) + tongue.index * 2.3 + seed);
+    const height = (tongue.center ? 36 : 23 + tongue.index % 3 * 5 + wave * 6) * (tongue.center ? 1 + wave * .16 : 1) * power;
+    if (height < 2) continue;
+    const halfWidth = (tongue.center ? 14 : 10 + tongue.index % 2 * 3) * (.6 + power * .4);
+    const lean = Math.sin(time * 6.5 + tongue.index * 1.3 + seed) * 4.5;
+    context.fillStyle = "rgba(255,84,20,.62)"; fillFlameTongue(context, tongue.baseX, tongue.baseY, halfWidth, height, lean);
+    context.fillStyle = "rgba(255,176,52,.7)"; fillFlameTongue(context, tongue.baseX, tongue.baseY, halfWidth * .62, height * .7, lean * .8);
+    if (tongue.center) { context.fillStyle = "rgba(255,246,206,.85)"; fillFlameTongue(context, tongue.baseX, tongue.baseY, halfWidth * .32, height * .42, lean * .6); }
+  }
+  // 불티: 제각기 다른 빠르기로 흔들리며 떠오르다 사라진다.
+  for (let index = 0; index < 7; index += 1) {
+    const phase = (time * (.9 + index * .14) + fxNoise(seed + index * 3.3)) % 1;
+    const sparkX = (fxNoise(seed * 1.3 + index * 7.1) - .5) * radius * 1.4 + Math.sin(time * 5 + index * 1.9) * 3;
+    const sparkY = -6 - phase * 50;
+    context.fillStyle = `rgba(255,${200 + Math.round(40 * (1 - phase))},130,${(1 - phase) * power})`;
+    context.beginPath(); context.arc(sparkX, sparkY, 2.1 * (1 - phase) + .6, 0, Math.PI * 2); context.fill();
+  }
+  // 점화: 밝은 섬광, 퍼지는 고리, 사방으로 튀는 불똥.
+  if (age < .28) {
+    const burst = age / .28; const rest = 1 - burst;
+    drawGlow(context, 0, 0, radius * (1.1 + burst * 1.3), "255,226,160", rest * .95, .78);
+    drawGlow(context, 0, 0, radius * .7, "255,255,240", rest, .78);
+    context.strokeStyle = `rgba(255,210,140,${rest * .85})`; context.lineWidth = 1.5 + rest * 3;
+    context.beginPath(); context.ellipse(0, 1, radius * (.45 + burst * .95), depth * (.45 + burst * .95), 0, 0, Math.PI * 2); context.stroke();
+    context.lineCap = "round"; context.lineWidth = 2;
+    for (let index = 0; index < 8; index += 1) {
+      const angle = index / 8 * Math.PI * 2 + seed * 1.9; const from = radius * (.3 + burst * .9); const to = from + 6 + fxNoise(seed + index * 5.7) * 12;
+      context.strokeStyle = `rgba(255,236,170,${rest})`;
+      context.beginPath(); context.moveTo(Math.cos(angle) * from, Math.sin(angle) * from * .7); context.lineTo(Math.cos(angle) * to, Math.sin(angle) * to * .7 - burst * 8); context.stroke();
+    }
   }
   context.restore();
 }
 
-function drawFireball(context: CanvasRenderingContext2D, x: number, y: number, angle: number, age: number, time: number) {
-  const flicker = Math.sin(time * 40 + age * 7);
-  context.save(); context.translate(x, y); context.rotate(angle);
-  context.globalAlpha = .32; context.fillStyle = "#ff9a3c";
-  context.beginPath(); context.arc(0, 0, 13 + flicker, 0, Math.PI * 2); context.fill();
-  context.globalAlpha = .78; context.strokeStyle = "#ffb15c"; context.lineWidth = 3; context.lineCap = "round";
-  for (let index = -1; index <= 1; index += 1) {
-    context.beginPath(); context.moveTo(-6, index * 4);
-    context.quadraticCurveTo(-16, index * 7 + flicker * 2, -26 - Math.abs(index) * 4 + flicker * 3, index * 9);
-    context.stroke();
+// 불덩이: 하얗게 달아오른 심, 뒤로 길게 끌리는 세 겹 불꽃 꼬리, 꼬리에서 떨어져 나가는 불티, 둘레의 빛 번짐.
+// hostile(대왕 박하지가 쏜 것)은 붉은 자줏빛으로 그려 내 파이어볼과 구분한다.
+function drawFireball(context: CanvasRenderingContext2D, x: number, y: number, angle: number, age: number, time: number, hostile = false) {
+  const halo = hostile ? "255,70,130" : "255,132,40";
+  const outer = hostile ? "rgba(214,36,96,.7)" : "rgba(255,92,22,.7)";
+  const middle = hostile ? "rgba(255,120,150,.85)" : "rgba(255,180,56,.85)";
+  const flicker = Math.sin(time * 38 + age * 9);
+  const grow = Math.min(1, age / .08);
+  context.save(); context.translate(x, y); context.rotate(angle); context.scale(grow, grow);
+  // 어두운 밑그림 한 겹: 밝은 모래 위에서도 꼬리 윤곽이 보이게 한다.
+  context.globalAlpha = .5; context.fillStyle = hostile ? "#7a1238" : "#8a2c0c";
+  context.beginPath(); context.arc(0, 0, 10.5, -Math.PI / 2, Math.PI / 2); context.quadraticCurveTo(-24, 6, -48, 0); context.quadraticCurveTo(-24, -6, 0, -10.5); context.fill();
+  context.globalAlpha = 1; context.globalCompositeOperation = "lighter";
+  drawGlow(context, -4, 0, 34 + flicker * 2.5, halo, .62);
+  const layers: Array<[number, number, string]> = [[50, 10.5, outer], [36, 7.6, middle], [21, 4.6, "rgba(255,246,208,.95)"]];
+  layers.forEach(([length, half, color], layer) => {
+    const sway = Math.sin(time * 27 + age * 11 + layer * 1.7) * (3.5 - layer);
+    const reach = length + flicker * (4 - layer);
+    context.fillStyle = color;
+    context.beginPath(); context.arc(0, 0, half, -Math.PI / 2, Math.PI / 2);
+    context.quadraticCurveTo(-reach * .5, half * .62 + sway * .5, -reach, sway);
+    context.quadraticCurveTo(-reach * .5, -half * .62 + sway * .5, 0, -half);
+    context.fill();
+  });
+  // 꼬리 뒤로 흩어지는 불티.
+  for (let index = 0; index < 6; index += 1) {
+    const travel = age * 2.8 + index / 6; const phase = travel % 1; const lane = Math.floor(travel) * 9.1 + index * 4.7;
+    const sparkX = -10 - phase * 50; const sparkY = (fxNoise(lane) - .5) * 26 * (.25 + phase);
+    context.fillStyle = hostile ? `rgba(255,150,180,${1 - phase})` : `rgba(255,214,120,${1 - phase})`;
+    context.beginPath(); context.arc(sparkX, sparkY, 2.3 * (1 - phase) + .5, 0, Math.PI * 2); context.fill();
   }
-  context.globalAlpha = 1; context.fillStyle = "#ff6a1f";
-  context.beginPath(); context.arc(0, 0, 7, 0, Math.PI * 2); context.fill();
-  context.fillStyle = "#ffe08a";
-  context.beginPath(); context.arc(1, 0, 3.5, 0, Math.PI * 2); context.fill();
+  drawGlow(context, 1, 0, 12, "255,255,236", 1);
+  context.fillStyle = "#ffffff"; context.beginPath(); context.arc(1.5, 0, 3, 0, Math.PI * 2); context.fill();
   context.restore();
 }
 
-// 화염 방사 불줄기: 0.35초 동안 길이만큼 뻗는 원뿔(노랑→주황→투명), 0.5초에 사라진다.
-function drawFlameRay(context: CanvasRenderingContext2D, x: number, y: number, angle: number, age: number, length: number, width: number) {
-  // 0.7초 동안 뻗고 1초에 꺼진다(마지막 0.3초 동안 사라짐). mudflatFlameBurstStats의 sweepSeconds·holdSeconds와 같다.
+// 화염 방사 불줄기: 가장자리가 일렁이는 세 겹 불길(붉은 겉불·주황 속불·흰 심)이 0.7초 동안 길이만큼 뻗고,
+// 줄기를 따라 불티가 밖으로 날아간다. 1초에 꺼진다(마지막 0.3초 동안 사라짐).
+function drawFlameRay(context: CanvasRenderingContext2D, x: number, y: number, angle: number, age: number, length: number, width: number, time = 0, variant = 0) {
+  // mudflatFlameBurstStats의 sweepSeconds·holdSeconds와 같다.
   const grow = Math.min(1, age / .7);
   const fade = age < .7 ? 1 : Math.max(0, 1 - (age - .7) / .3);
   const reach = length * grow;
-  context.save(); context.translate(x, y); context.rotate(angle); context.globalAlpha = fade;
-  const gradient = context.createLinearGradient(0, 0, Math.max(1, reach), 0);
-  gradient.addColorStop(0, "rgba(255,225,120,.95)"); gradient.addColorStop(.6, "rgba(255,140,50,.85)"); gradient.addColorStop(1, "rgba(255,80,30,0)");
-  context.fillStyle = gradient;
-  context.beginPath(); context.moveTo(0, -4); context.lineTo(reach * .55, -width / 2); context.lineTo(reach, -width * .3); context.lineTo(reach, width * .3); context.lineTo(reach * .55, width / 2); context.lineTo(0, 4); context.closePath(); context.fill();
-  context.strokeStyle = "rgba(255,240,180,.7)"; context.lineWidth = 1.5;
-  context.beginPath(); context.moveTo(4, 0); context.lineTo(reach * .9, 0); context.stroke();
+  if (reach < 2 || fade <= 0) return;
+  context.save(); context.translate(x, y); context.rotate(angle);
+  // 불길 한 겹: 밑동은 좁고 가운데가 불룩하며 끝이 뾰족하다. 가장자리는 시간에 따라 물결친다.
+  const flame = (lengthScale: number, widthScale: number, phase: number) => {
+    const span = reach * lengthScale; const steps = 10;
+    const half = (t: number, side: number) => (3 + width * .5 * widthScale * Math.pow(Math.sin(Math.PI * Math.pow(t, .62)), .85)) * side
+      + Math.sin(time * 15 + t * 10 + phase + variant * 3) * width * .07 * t;
+    context.beginPath(); context.moveTo(0, half(0, -1));
+    for (let index = 1; index <= steps; index += 1) { const t = index / steps; context.lineTo(span * t, half(t, -1)); }
+    for (let index = steps; index >= 0; index -= 1) { const t = index / steps; context.lineTo(span * t, half(t, 1)); }
+    context.closePath(); context.fill();
+  };
+  context.globalAlpha = .32 * fade; context.fillStyle = "#7a230c"; flame(1, 1, 0);
+  context.globalCompositeOperation = "lighter"; context.globalAlpha = fade;
+  // 여덟 줄기가 한가운데에서 겹치므로, 하얗게 타서 캐릭터와 해산물이 가려지지 않게 겹마다 옅게 칠한다.
+  drawGlow(context, reach * .5, 0, reach * .6, "255,120,40", .26, Math.min(1, width * 1.5 / Math.max(1, reach * .6)));
+  context.fillStyle = "rgba(255,84,20,.42)"; flame(1, 1, 0);
+  context.fillStyle = "rgba(255,168,48,.4)"; flame(.88, .58, 1.9);
+  context.fillStyle = "rgba(255,244,200,.5)"; flame(.66, .2, 3.7);
+  for (let index = 0; index < 5; index += 1) {
+    const travel = time * 1.7 + index / 5 + variant; const phase = travel - Math.floor(travel);
+    const sparkY = (fxNoise(Math.floor(travel) * 7.3 + index * 3.1 + variant * 11) - .5) * width * .9;
+    context.fillStyle = `rgba(255,224,140,${1 - phase * .7})`;
+    context.beginPath(); context.arc(reach * (.15 + phase * .9), sparkY, 2.4 * (1 - phase) + .7, 0, Math.PI * 2); context.fill();
+  }
+  drawGlow(context, 4, 0, width * .45, "255,246,210", .2);
   context.restore();
 }
 
@@ -1885,57 +1997,145 @@ function drawBossClaw(context: CanvasRenderingContext2D, x: number, y: number, s
   context.restore();
 }
 
-// 번개 지그재그: 두 점 사이를 segments개로 나누고 수직 방향으로 결정적 흔들림(난수 없음)을 준다.
-function lightningPoints(x1: number, y1: number, x2: number, y2: number, seed: number, amplitude: number) {
-  const length = Math.hypot(x2 - x1, y2 - y1);
-  const segments = Math.max(3, Math.min(14, Math.round(length / 14)));
-  const nx = length > .001 ? -(y2 - y1) / length : 0; const ny = length > .001 ? (x2 - x1) / length : 0;
+// 번개 경로: 길이에 맞춰 마디 수를 정하고, 양 끝은 고정한 채 가운데로 갈수록 크게 꺾는다(결정적 잡음, 난수 없음).
+function boltPoints(x1: number, y1: number, x2: number, y2: number, seed: number, jitter: number) {
+  const deltaX = x2 - x1; const deltaY = y2 - y1; const length = Math.hypot(deltaX, deltaY) || 1;
+  const normalX = -deltaY / length; const normalY = deltaX / length;
+  const steps = Math.max(4, Math.min(16, Math.round(length / 20)));
   const points: Array<[number, number]> = [[x1, y1]];
-  for (let index = 1; index < segments; index += 1) {
-    const t = index / segments;
-    const offset = Math.sin(seed * 12.9898 + index * 78.233) * amplitude;
-    points.push([x1 + (x2 - x1) * t + nx * offset, y1 + (y2 - y1) * t + ny * offset]);
+  for (let index = 1; index < steps; index += 1) {
+    const t = index / steps;
+    const offset = (fxNoise(seed * 3.7 + index * 17.3) - .5) * 2 * jitter * (.35 + Math.sin(t * Math.PI) * .65);
+    const along = (fxNoise(seed * 5.1 + index * 9.7) - .5) * length / steps * .55;
+    points.push([x1 + deltaX * t + normalX * offset + deltaX / length * along, y1 + deltaY * t + normalY * offset + deltaY / length * along]);
   }
   points.push([x2, y2]);
   return points;
 }
-
-// 번개 체인 선: 노란 발광 위에 흰 심. 0.25초 동안 사라진다.
-function drawLightningArc(context: CanvasRenderingContext2D, x1: number, y1: number, x2: number, y2: number, age: number, seed: number) {
-  const fade = Math.max(0, 1 - age / .25);
-  const points = lightningPoints(x1, y1, x2, y2, seed, 7);
-  context.save(); context.globalAlpha = fade; context.lineCap = "round"; context.lineJoin = "round";
-  for (const [color, lineWidth] of [["rgba(255,228,90,.55)", 6], ["#ffffff", 2]] as Array<[string, number]>) {
+function strokeBolt(context: CanvasRenderingContext2D, points: Array<[number, number]>, layers: Array<[string, number]>) {
+  for (const [color, lineWidth] of layers) {
     context.strokeStyle = color; context.lineWidth = lineWidth;
     context.beginPath(); context.moveTo(points[0][0], points[0][1]);
-    for (const [px, py] of points.slice(1)) context.lineTo(px, py);
+    for (let index = 1; index < points.length; index += 1) context.lineTo(points[index][0], points[index][1]);
     context.stroke();
+  }
+}
+// 번개 줄기에서 갈라져 나가는 잔가지. 줄기의 마디 하나에서 비스듬히 짧게 뻗는다.
+function strokeBoltBranches(context: CanvasRenderingContext2D, points: Array<[number, number]>, seed: number, count: number, reach: number) {
+  if (points.length < 3) return;
+  const first = points[0]; const last = points[points.length - 1];
+  const heading = Math.atan2(last[1] - first[1], last[0] - first[0]);
+  for (let branch = 0; branch < count; branch += 1) {
+    const node = points[1 + Math.floor(fxNoise(seed + branch * 31.7) * (points.length - 2))];
+    const side = fxNoise(seed + branch * 12.9) > .5 ? 1 : -1;
+    const angle = heading + side * (.45 + fxNoise(seed + branch * 57.3) * .6);
+    const length = reach * (.45 + fxNoise(seed + branch * 83.1) * .55);
+    const twig = boltPoints(node[0], node[1], node[0] + Math.cos(angle) * length, node[1] + Math.sin(angle) * length, seed + branch * 19.3, length * .16);
+    strokeBolt(context, twig, [["rgba(255,222,96,.38)", 5], ["rgba(255,250,214,.9)", 1.5]]);
+  }
+}
+
+// 번개 체인 줄기: 푸른 빛 번짐, 노란 발광, 흰 심 세 겹에 잔가지가 갈라지고 0.045초마다 모양이 바뀌며 지직거린다.
+// 맞은 자리에는 섬광과 퍼지는 고리, 튀는 불꽃이 보인다. 0.25초 동안 사라진다.
+function drawLightningArc(context: CanvasRenderingContext2D, x1: number, y1: number, x2: number, y2: number, age: number, seed: number) {
+  const fade = Math.max(0, 1 - age / .25);
+  const frame = Math.floor(age / .045);
+  const shape = seed * 13.1 + frame * 101.3;
+  const length = Math.hypot(x2 - x1, y2 - y1);
+  const points = boltPoints(x1, y1, x2, y2, shape, Math.min(24, 8 + length * .08));
+  context.save(); context.lineCap = "round"; context.lineJoin = "round"; context.globalCompositeOperation = "lighter";
+  context.globalAlpha = Math.min(1, fade * 1.35) * (frame % 2 === 0 ? 1 : .74);
+  strokeBolt(context, points, [["rgba(96,156,255,.24)", 17], ["rgba(255,222,96,.5)", 8.5], ["rgba(255,246,196,.95)", 3.8], ["#ffffff", 1.7]]);
+  strokeBoltBranches(context, points, shape, 3, Math.min(46, 18 + length * .18));
+  drawGlow(context, x1, y1, 15, "255,236,140", .7);
+  drawGlow(context, x2, y2, 30 + (1 - fade) * 10, "255,232,120", 1);
+  drawGlow(context, x2, y2, 12, "255,255,255", 1);
+  const spread = 1 - fade;
+  context.strokeStyle = "rgba(255,244,190,.8)"; context.lineWidth = 1 + fade * 2;
+  context.beginPath(); context.ellipse(x2, y2 + 2, 9 + spread * 22, (9 + spread * 22) * .62, 0, 0, Math.PI * 2); context.stroke();
+  context.strokeStyle = "rgba(255,252,224,.95)"; context.lineWidth = 1.7;
+  for (let index = 0; index < 7; index += 1) {
+    const angle = index / 7 * Math.PI * 2 + seed * 2.3; const from = 7 + spread * 13; const to = from + 5 + fxNoise(seed + index * 6.1) * 12;
+    context.beginPath(); context.moveTo(x2 + Math.cos(angle) * from, y2 + Math.sin(angle) * from); context.lineTo(x2 + Math.cos(angle) * to, y2 + Math.sin(angle) * to); context.stroke();
   }
   context.restore();
 }
 
-// 낙뢰: 예고 중에는 대상 발밑에 노란 점선 타원이 맥동하고, 떨어지면 화면 위에서 대상까지 굵은 번개 기둥과 바닥 섬광이 0.3초 보인다.
+// 낙뢰. 예고(0.4초): 발밑의 노란 점선 타원으로 바깥 고리가 조여 들고, 하늘에서 가느다란 선행 방전이 조금씩 내려오며 바닥에 잔불꽃이 튄다.
+// 낙하(0.3초): 화면 위에서 대상까지 잔가지가 갈라진 굵은 번개 기둥이 지직거리고 기둥을 따라 빛이 번진다. 바닥에는 큰 섬광,
+// 두 겹으로 퍼지는 고리, 땅을 타고 퍼지는 방전, 튀어 올랐다 떨어지는 불똥, 그을린 자국이 남는다.
 function drawThunderbolt(context: CanvasRenderingContext2D, x: number, y: number, bolt: { age: number; struck: number; strikes: number; lastStrikeAt: number; splash: number; id: number; warnSeconds: number }, time: number) {
-  context.save();
+  const depth = .58;
+  const skyX = x + 26 + (fxNoise(bolt.id * 3.3) - .5) * 60; const skyY = -40;
+  context.save(); context.lineCap = "round"; context.lineJoin = "round";
   if (bolt.struck < bolt.strikes && bolt.lastStrikeAt < 0) {
+    const charge = Math.max(0, Math.min(1, bolt.age / Math.max(.05, bolt.warnSeconds)));
     const pulse = .6 + Math.sin(time * 18) * .25;
     context.globalAlpha = Math.min(1, bolt.age / .1) * pulse; context.strokeStyle = "#ffe45a"; context.lineWidth = 2; context.setLineDash([6, 5]);
     context.beginPath(); context.ellipse(x, y + 4, bolt.splash * .7, bolt.splash * .45, 0, 0, Math.PI * 2); context.stroke();
     context.setLineDash([]);
+    context.globalCompositeOperation = "lighter"; context.globalAlpha = 1;
+    // 조여 드는 고리와 차오르는 빛.
+    const ring = bolt.splash * (1.7 - charge);
+    context.strokeStyle = `rgba(255,236,140,${.25 + charge * .6})`; context.lineWidth = 1.5 + charge * 2;
+    context.beginPath(); context.ellipse(x, y + 4, ring, ring * depth, 0, 0, Math.PI * 2); context.stroke();
+    drawGlow(context, x, y + 4, bolt.splash * (.7 + charge * .5), "255,228,90", .2 + charge * .4, .62);
+    // 선행 방전: 하늘에서 대상 쪽으로 charge만큼만 내려온 가는 줄기. 0.05초마다 모양이 바뀐다.
+    const leaderSeed = bolt.id * 7.7 + Math.floor(bolt.age / .05) * 41.9;
+    const leader = boltPoints(skyX, skyY, skyX + (x - skyX) * charge, skyY + (y - skyY) * charge, leaderSeed, 18);
+    context.globalAlpha = .45 + charge * .3;
+    strokeBolt(context, leader, [["rgba(120,170,255,.2)", 7], ["rgba(255,244,190,.75)", 1.4]]);
+    const tip = leader[leader.length - 1]; drawGlow(context, tip[0], tip[1], 12, "255,244,190", .8);
+    // 바닥에서 튀는 잔불꽃.
+    context.globalAlpha = 1; context.strokeStyle = `rgba(255,248,200,${.4 + charge * .5})`; context.lineWidth = 1.4;
+    for (let index = 0; index < 5; index += 1) {
+      const spark = Math.floor(bolt.age / .06) * 13.7 + index * 5.3 + bolt.id;
+      const angle = fxNoise(spark) * Math.PI * 2; const reach = bolt.splash * (.25 + fxNoise(spark + 1.9) * .5); const lengthOfSpark = 4 + fxNoise(spark + 3.1) * 7;
+      const sparkX = x + Math.cos(angle) * reach; const sparkY = y + 4 + Math.sin(angle) * reach * depth;
+      context.beginPath(); context.moveTo(sparkX, sparkY); context.lineTo(sparkX + (fxNoise(spark + 4.4) - .5) * 6, sparkY - lengthOfSpark); context.stroke();
+    }
+    context.globalCompositeOperation = "source-over";
   }
   const sinceStrike = bolt.lastStrikeAt >= 0 ? bolt.age - bolt.lastStrikeAt : -1;
   if (sinceStrike >= 0 && sinceStrike < .3) {
-    const fade = 1 - sinceStrike / .3;
-    const points = lightningPoints(x + 18, -30, x, y, bolt.id + bolt.struck * 7, 14);
-    context.globalAlpha = fade; context.lineCap = "round"; context.lineJoin = "round";
-    for (const [color, lineWidth] of [["rgba(255,228,90,.5)", 12], ["#fff6c8", 5], ["#ffffff", 2]] as Array<[string, number]>) {
-      context.strokeStyle = color; context.lineWidth = lineWidth;
-      context.beginPath(); context.moveTo(points[0][0], points[0][1]);
-      for (const [px, py] of points.slice(1)) context.lineTo(px, py);
-      context.stroke();
+    const fade = 1 - sinceStrike / .3; const spread = 1 - fade;
+    const frame = Math.floor(sinceStrike / .05);
+    const shape = bolt.id * 7.7 + bolt.struck * 53.9 + frame * 101.3;
+    // 그을린 자국(밝은 효과 밑에 깔린다).
+    context.globalAlpha = .5 * Math.min(1, fade * 1.6); context.fillStyle = "#1d1410";
+    context.beginPath(); context.ellipse(x, y + 5, bolt.splash * .62, bolt.splash * .62 * depth, 0, 0, Math.PI * 2); context.fill();
+    context.globalCompositeOperation = "lighter";
+    const flash = Math.max(0, 1 - sinceStrike / .09);
+    if (flash > 0) drawGlow(context, x, y, bolt.splash * 4.2, "255,246,200", flash * .5);
+    const points = boltPoints(skyX, skyY, x, y, shape, 28);
+    context.globalAlpha = Math.min(1, fade * 1.5) * (frame % 2 === 0 ? 1 : .76);
+    // 기둥을 따라 번지는 빛.
+    for (let index = 1; index < points.length; index += 2) drawGlow(context, points[index][0], points[index][1], 46, "140,180,255", .22);
+    strokeBolt(context, points, [["rgba(96,156,255,.22)", 34 + flash * 14], ["rgba(255,222,96,.5)", 17 + flash * 8], ["rgba(255,246,196,.95)", 7.5 + flash * 4], ["#ffffff", 3 + flash * 2]]);
+    strokeBoltBranches(context, points, shape, 5, 84);
+    // 곁줄기: 본줄기 옆으로 가늘게 한 가닥 더.
+    strokeBolt(context, boltPoints(skyX - 22, skyY, x, y, shape + 17.7, 40), [["rgba(255,222,96,.3)", 5], ["rgba(255,250,214,.8)", 1.4]]);
+    drawGlow(context, x, y + 2, bolt.splash * (1.5 + spread * .7), "255,232,120", 1, .66);
+    drawGlow(context, x, y, bolt.splash * .75, "255,255,255", 1, .8);
+    // 땅을 타고 퍼지는 방전.
+    for (let index = 0; index < 5; index += 1) {
+      const angle = index / 5 * Math.PI * 2 + fxNoise(shape + index * 9.1) * 1.1;
+      const reach = bolt.splash * (.7 + fxNoise(shape + index * 4.3) * .8) * (.5 + spread * .5);
+      strokeBolt(context, boltPoints(x, y + 4, x + Math.cos(angle) * reach, y + 4 + Math.sin(angle) * reach * depth, shape + index * 23.1, 7), [["rgba(255,222,96,.4)", 4.5], ["rgba(255,252,224,.95)", 1.5]]);
     }
-    context.fillStyle = "rgba(255,240,160,.45)";
-    context.beginPath(); context.ellipse(x, y + 4, bolt.splash * (1 - fade * .4), bolt.splash * .55 * (1 - fade * .4), 0, 0, Math.PI * 2); context.fill();
+    context.globalAlpha = Math.min(1, fade * 1.5);
+    for (const [scale, widthOfRing] of [[.4 + spread * .85, 1.5 + fade * 3.5], [.25 + spread * 1.25, 1 + fade * 1.5]] as Array<[number, number]>) {
+      context.strokeStyle = "rgba(255,244,190,.85)"; context.lineWidth = widthOfRing;
+      context.beginPath(); context.ellipse(x, y + 4, bolt.splash * scale, bolt.splash * depth * scale, 0, 0, Math.PI * 2); context.stroke();
+    }
+    // 튀어 올랐다 떨어지는 불똥.
+    for (let index = 0; index < 10; index += 1) {
+      const angle = index / 10 * Math.PI * 2 + bolt.id * 1.7 + bolt.struck; const speed = 90 + fxNoise(bolt.id + index * 6.1 + bolt.struck) * 110;
+      const sparkX = x + Math.cos(angle) * speed * sinceStrike;
+      const sparkY = y + 4 + Math.sin(angle) * speed * sinceStrike * depth - (150 + fxNoise(bolt.id + index * 2.7) * 90) * sinceStrike + 520 * sinceStrike * sinceStrike;
+      context.fillStyle = `rgba(255,248,200,${fade})`;
+      context.beginPath(); context.arc(sparkX, sparkY, 1 + fade * 1.8, 0, Math.PI * 2); context.fill();
+    }
   }
   context.restore();
 }
@@ -5201,8 +5401,8 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
       }
 
       for (const pit of runtime.firePits) {
-        const point = screenPoint(pit); if (point.x < -60 || point.y < -60 || point.x > width + 60 || point.y > height + 60) continue;
-        drawFirePit(context, point.x, point.y, pit.radius, pit.age, pit.life, actionTime);
+        const point = screenPoint(pit); if (point.x < -90 || point.y < -110 || point.x > width + 90 || point.y > height + 90) continue;
+        drawFirePit(context, point.x, point.y, pit.radius, pit.age, pit.life, actionTime, pit.id);
       }
       for (const patch of runtime.frostPatches) {
         const point = screenPoint(patch); if (point.x < -70 || point.y < -70 || point.x > width + 70 || point.y > height + 70) continue;
@@ -5230,7 +5430,7 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
       }
       for (const ray of runtime.flameRays) {
         const point = screenPoint(ray);
-        drawFlameRay(context, point.x, point.y, ray.angle, ray.age, ray.length, ray.width);
+        drawFlameRay(context, point.x, point.y, ray.angle, ray.age, ray.length, ray.width, actionTime, ray.offset ?? 0);
       }
       for (const wave of runtime.frostWaves) {
         const point = screenPoint(wave);
@@ -5245,12 +5445,12 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
         drawLightningArc(context, from.x, from.y, to.x, to.y, arc.age, arc.id);
       }
       for (const ball of runtime.fireballs) {
-        const point = screenPoint(ball); if (point.x < -40 || point.y < -40 || point.x > width + 40 || point.y > height + 40) continue;
+        const point = screenPoint(ball); if (point.x < -60 || point.y < -60 || point.x > width + 60 || point.y > height + 60) continue;
         drawFireball(context, point.x, point.y, Math.atan2(ball.vy, ball.vx), ball.age, actionTime);
       }
       for (const ball of runtime.bossFireballs) {
-        const point = screenPoint(ball); if (point.x < -40 || point.y < -40 || point.x > width + 40 || point.y > height + 40) continue;
-        drawFireball(context, point.x, point.y, Math.atan2(ball.vy, ball.vx), ball.age, actionTime);
+        const point = screenPoint(ball); if (point.x < -60 || point.y < -60 || point.x > width + 60 || point.y > height + 60) continue;
+        drawFireball(context, point.x, point.y, Math.atan2(ball.vy, ball.vx), ball.age, actionTime, true);
       }
       for (const claw of runtime.bossClaws) {
         const point = screenPoint(claw);

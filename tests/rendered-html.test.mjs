@@ -2557,6 +2557,35 @@ test("uses an invisible relative-drag joystick for Mudflat Survivor", async () =
   assert.match(source, /appendSupervisorEvent\("fireball-volley"/);
   assert.match(source, /appendSupervisorEvent\("flame-burst"/);
   assert.match(source, /function drawFireball\(/);
+  // 마법 효과 연출: 빛 번짐 그림은 색마다 한 번만 만들고, 모양 흔들림은 결정적 잡음으로만 만든다(난수·shadowBlur 없음).
+  {
+    const fxStart = source.indexOf("const FX_GLOW_SPRITES = new Map");
+    const fxEnd = source.indexOf("function drawFrostPatch(");
+    assert.ok(fxStart > 0 && fxEnd > fxStart);
+    const fx = source.slice(fxStart, fxEnd);
+    assert.match(fx, /let sprite = FX_GLOW_SPRITES\.get\(rgb\);\s*if \(!sprite\) \{/);
+    assert.match(fx, /FX_GLOW_SPRITES\.set\(rgb, sprite\);/);
+    assert.match(fx, /function fxNoise\(seed: number\)/);
+    assert.match(fx, /function drawFirePit\([^)]*seed = 0\)/);
+    assert.match(fx, /function drawFireball\([^)]*hostile = false\)/);
+    assert.match(fx, /function drawFlameRay\([^)]*time = 0, variant = 0\)/);
+    assert.match(fx, /context\.globalCompositeOperation = "lighter"/);
+    assert.doesNotMatch(fx, /Math\.random|runtimeRandom|shadowBlur/);
+    assert.equal((fx.match(/createRadialGradient/g) ?? []).length, 1, "그라데이션은 빛 번짐 그림을 만들 때 한 번만 쓴다");
+    const boltStart = source.indexOf("function boltPoints(");
+    const boltEnd = source.indexOf("function drawShockMark(");
+    assert.ok(boltStart > 0 && boltEnd > boltStart);
+    const bolt = source.slice(boltStart, boltEnd);
+    assert.match(bolt, /function strokeBoltBranches\(/);
+    assert.match(bolt, /const frame = Math\.floor\(age \/ \.045\);/);
+    // 낙뢰: 예고 중 선행 방전이 charge만큼 내려오고, 떨어질 때 땅을 타는 방전과 불똥이 보인다. 지속 시간은 그대로 0.3초.
+    assert.match(bolt, /const leader = boltPoints\(skyX, skyY, skyX \+ \(x - skyX\) \* charge, skyY \+ \(y - skyY\) \* charge, leaderSeed, 18\);/);
+    assert.match(bolt, /if \(sinceStrike >= 0 && sinceStrike < \.3\) \{/);
+    assert.match(bolt, /context\.setLineDash\(\[6, 5\]\);/);
+    assert.doesNotMatch(bolt, /Math\.random|runtimeRandom|shadowBlur|createRadialGradient/);
+    assert.match(source, /drawFirePit\(context, point\.x, point\.y, pit\.radius, pit\.age, pit\.life, actionTime, pit\.id\);/);
+    assert.match(source, /drawFireball\(context, point\.x, point\.y, Math\.atan2\(ball\.vy, ball\.vx\), ball\.age, actionTime, true\);/);
+  }
   assert.match(source, /function drawFlameRay\(/);
   assert.doesNotMatch(source, /fireball[\s\S]{0,200}navigator\.vibrate/);
   // 서리 발자국·빙결 파동: 둔화 배율은 이동 속도에만 곱하고, 서리 바닥은 캠프 밖 일반 모드에서만 남기며(최대 12개·같은 자리면 갱신),
