@@ -233,6 +233,10 @@ import {
   mudflatMarketImageScale,
   mudflatPufferBleedOnContact,
   mudflatPufferBleedStep,
+  mudflatMudPackBleed,
+  MUDFLAT_BLEED_START_MESSAGE,
+  MUDFLAT_BOSS_BLEED_START_MESSAGE,
+  MUDFLAT_MUD_PACK_MESSAGE,
   mudflatPufferMovementForAge,
   mudflatShellMovementSpeed,
   mudflatRockCreatureForRoll,
@@ -1994,6 +1998,13 @@ test("uses an invisible relative-drag joystick for Mudflat Survivor", async () =
   assert.equal(mudflatBleedDamage(925), 9.25);
   assert.deepEqual(mudflatPufferBleedStep(50, 1, 1), { seconds: 49, tickClock: 1, ticks: 1 });
   assert.deepEqual(mudflatPufferBleedStep(50, 1, 50), { seconds: 0, tickClock: 1, ticks: 50 });
+  // 진흙 지혈: 출혈 중에 직접 호미질을 끝내면 출혈이 멈추고, 출혈이 없으면 아무 일도 없다.
+  assert.deepEqual(mudflatMudPackBleed(37.5, .3), { seconds: 0, tickClock: 1, stopped: true });
+  assert.deepEqual(mudflatMudPackBleed(0, .3), { seconds: 0, tickClock: .3, stopped: false });
+  assert.deepEqual(mudflatMudPackBleed(), { seconds: 0, tickClock: 1, stopped: false });
+  assert.equal(MUDFLAT_BLEED_START_MESSAGE, "앗 따가워, 피가 난다! 호미질로 진흙을 발라야겠어.");
+  assert.equal(MUDFLAT_BOSS_BLEED_START_MESSAGE, "집게에 베여 피가 난다! 호미질로 진흙을 발라야겠어.");
+  assert.equal(MUDFLAT_MUD_PACK_MESSAGE, "갯벌 진흙을 발랐더니 피가 멎었다!");
   assert.deepEqual(MUDFLAT_CLAM_GRADES.map((grade) => grade.name), ["작은조개", "바지락", "동죽", "백합", "피조개", "맛조개"]);
   assert.deepEqual(MUDFLAT_CLAM_GRADES.map((grade) => grade.visualSize), [32, 39, 46, 53, 62, 56]);
   assert.equal(MUDFLAT_CLAM_GRADES.find((grade) => grade.id === "razor-clam").vertical, true);
@@ -2911,7 +2922,15 @@ test("uses an invisible relative-drag joystick for Mudflat Survivor", async () =
   assert.doesNotMatch(source, /fillText\("손"/);
   const characterLayer = source.slice(source.indexOf("const lumiTongReach"), source.indexOf("if (runtime.stage === GAEBUL_STAGE"));
   assert.ok(characterLayer.indexOf("drawGatherer") < characterLayer.indexOf("for (const reveal of runtime.clamReveals)"), "clam reveal rewards draw above the gatherer");
-  assert.match(source, /앗 따가워, 몸이 이상해\./);
+  // 복어에 닿으면 출혈과 멈추는 방법을 알리고, 직접 호미질을 끝내면 진흙 지혈로 출혈이 멈춘다.
+  assert.doesNotMatch(source, /앗 따가워, 몸이 이상해\./);
+  assert.match(source, /if \(pufferTouching && !runtime\.pufferTouching\) \{\s*showPlayerMessage\(MUDFLAT_BLEED_START_MESSAGE, 3\.6\);/);
+  assert.match(source, /if \(!wasBleeding && !pufferTouching\) showPlayerMessage\(MUDFLAT_BOSS_BLEED_START_MESSAGE, 3\.6\);/);
+  assert.match(source, /runtime\.digsCompleted \+= 1;[\s\S]{0,360}const mudPack = mudflatMudPackBleed\(runtime\.bleedSeconds, runtime\.bleedTickClock\);\s*if \(mudPack\.stopped\) \{\s*runtime\.bleedSeconds = mudPack\.seconds; runtime\.bleedTickClock = mudPack\.tickClock;[\s\S]{0,260}text: "진흙 지혈"[\s\S]{0,120}showPlayerMessage\(MUDFLAT_MUD_PACK_MESSAGE, 2\.6\)/);
+  // 호미봇 쪽 채집 코드는 지혈을 부르지 않는다(직접 호미질만 인정).
+  assert.equal(source.match(/mudflatMudPackBleed\(/g)?.length, 1);
+  // 새 기술 알림은 채집꾼 말풍선과 함께 뜰 때 그 위로 올라가 서로 가리지 않는다.
+  assert.match(source, /const bubbleTop = playerBubbleTop === null \? height \/ 2 - 124 : Math\.max\(18, playerBubbleTop - 50\);/);
   assert.match(source, /아 깜짝이야, 여기 돌이 있었네!/);
   assert.match(source, /HIGHEST_STAGE_KEY/);
   assert.match(source, /스테이지 진입 시점의 장비·기술·경험치로 복구됩니다/);

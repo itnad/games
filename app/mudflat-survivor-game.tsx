@@ -136,6 +136,10 @@ import {
   mudflatKidsNetCanTarget,
   mudflatMarketImageScale,
   mudflatPufferBleedOnContact,
+  mudflatMudPackBleed,
+  MUDFLAT_BLEED_START_MESSAGE,
+  MUDFLAT_BOSS_BLEED_START_MESSAGE,
+  MUDFLAT_MUD_PACK_MESSAGE,
   mudflatPufferBleedStep,
   mudflatPufferMovementForAge,
   mudflatShellMovementSpeed,
@@ -4598,11 +4602,14 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
       runtime.creatures = runtime.creatures.filter((creature) => (creature.eventLife === undefined || creature.eventLife > 0)
         && (!creature.requiresHeadlamp || creature.coopOwner !== undefined || Math.hypot(creature.x - runtime.player.x, creature.y - runtime.player.y) <= headlampRetentionDistance));
       if (bleedingCreatureTouching) {
+        const wasBleeding = runtime.bleedSeconds > 0;
         const bleed = mudflatPufferBleedOnContact(runtime.bleedSeconds, runtime.bleedTickClock, runtime.equipment.vest ?? 0);
         runtime.bleedSeconds = bleed.seconds; runtime.bleedTickClock = bleed.tickClock;
+        // 대왕 박하지에게 베여 출혈이 새로 시작된 경우에도 멈추는 방법을 알려 준다(복어는 아래에서 닿을 때마다 알린다).
+        if (!wasBleeding && !pufferTouching) showPlayerMessage(MUDFLAT_BOSS_BLEED_START_MESSAGE, 3.6);
       }
       if (pufferTouching && !runtime.pufferTouching) {
-        showPlayerMessage("앗 따가워, 몸이 이상해.", 3);
+        showPlayerMessage(MUDFLAT_BLEED_START_MESSAGE, 3.6);
       }
       runtime.pufferTouching = pufferTouching;
       let touchingRock = runtime.mode === "normal" || tutorialActiveAtFrame ? runtime.rocks.find((rock) => rock.lift === undefined && Math.hypot(rock.x - runtime.player.x, rock.y - runtime.player.y) < rock.radius + 16) : undefined;
@@ -4663,6 +4670,14 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
           playerDigHoleId = 0;
           runtime.digsCompleted += 1;
           if (runtime.mode === "normal" && runtime.digsCompleted === MUDFLAT_HOE_BOT_UNLOCK_DIGS) runtime.discoveryMessageLife = 3;
+          // 진흙 지혈: 직접 호미질을 끝내면 출혈이 멈춘다(호미봇이 캔 구멍은 이 분기를 타지 않는다).
+          const mudPack = mudflatMudPackBleed(runtime.bleedSeconds, runtime.bleedTickClock);
+          if (mudPack.stopped) {
+            runtime.bleedSeconds = mudPack.seconds; runtime.bleedTickClock = mudPack.tickClock;
+            runtime.floatTexts.push({ id: sequenceRef.current++, x: runtime.player.x, y: runtime.player.y - 46, life: 1.2, text: "진흙 지혈", color: "#d9b98a" });
+            if (reward.id !== MUDFLAT_PEARL.id) showPlayerMessage(MUDFLAT_MUD_PACK_MESSAGE, 2.6);
+            if (supervisorRef.current) appendSupervisorEvent("bleed-stopped", "진흙 지혈", runtime);
+          }
           if (reward.id !== MUDFLAT_PEARL.id && "vibrate" in navigator) navigator.vibrate([18, 25, 35]);
         }
       }
@@ -5784,6 +5799,8 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
         context.fillStyle = "#d8d3c6"; context.font = "700 13px system-ui"; context.fillText(stageProfile.subtitle, 38, height - 67); context.restore();
       }
       drawFirstMoveGuide(context, width, height, runtime, screenPoint, actionTime, joystickRef.current.pointerId >= 0);
+      // 채집꾼 말풍선과 새 기술 알림이 함께 뜨면 알림을 말풍선 위로 올려 서로 가리지 않게 한다.
+      let playerBubbleTop: number | null = null;
       if (runtime.playerMessageLife > 0) {
         const message = runtime.playerMessage;
         const isCatchFullMessage = message === CATCH_FULL_MESSAGE;
@@ -5795,6 +5812,7 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
         const bubbleWidth = Math.min(width - 28, Math.max(120, messageWidth + 36));
         const bubbleHeight = Math.max(40, 22 + messageLines.length * lineHeight);
         const bubbleTop = Math.max(18, height / 2 - 116 - Math.max(0, messageLines.length - 1) * 9);
+        playerBubbleTop = bubbleTop;
         context.fillStyle = "rgba(255,244,218,.97)"; roundedRect(context, width / 2 - bubbleWidth / 2, bubbleTop, bubbleWidth, bubbleHeight, 16); context.fill();
         context.strokeStyle = "rgba(134,76,48,.48)"; context.lineWidth = 1.5; context.stroke(); context.fillStyle = "#512f25";
         messageLines.forEach((line, index) => context.fillText(line, width / 2, bubbleTop + 24 + index * lineHeight));
@@ -5803,7 +5821,7 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
       if (runtime.discoveryMessageLife > 0) {
         const message = "신기술을 알게되었다.";
         context.save(); context.globalAlpha = Math.min(1, runtime.discoveryMessageLife * 2); context.font = "900 15px system-ui"; context.textAlign = "center";
-        const bubbleWidth = Math.min(width - 28, context.measureText(message).width + 40); const bubbleTop = height / 2 - 124;
+        const bubbleWidth = Math.min(width - 28, context.measureText(message).width + 40); const bubbleTop = playerBubbleTop === null ? height / 2 - 124 : Math.max(18, playerBubbleTop - 50);
         context.fillStyle = "rgba(224,250,255,.97)"; roundedRect(context, width / 2 - bubbleWidth / 2, bubbleTop, bubbleWidth, 42, 17); context.fill();
         context.strokeStyle = "#61cde8"; context.lineWidth = 2; context.stroke(); context.fillStyle = "#123f53"; context.fillText(message, width / 2, bubbleTop + 27); context.restore();
       }

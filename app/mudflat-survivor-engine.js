@@ -1173,6 +1173,17 @@ export function mudflatPufferBleedOnContact(seconds = 0, tickClock = 1, vestLeve
   return { seconds: 50 * (1 - reduction), tickClock: seconds > 0 ? tickClock : 1 };
 }
 
+// 진흙 지혈: 플레이어가 직접 호미질을 끝내면 퍼 올린 갯벌 진흙을 발라 출혈이 멈춘다.
+// 출혈 중이 아니면 아무 일도 없다(stopped=false). 호미봇이 캔 구멍은 호출하지 않는다.
+export function mudflatMudPackBleed(seconds = 0, tickClock = 1) {
+  const bleeding = (Number(seconds) || 0) > 0;
+  return bleeding ? { seconds: 0, tickClock: 1, stopped: true } : { seconds: 0, tickClock: Number.isFinite(tickClock) ? tickClock : 1, stopped: false };
+}
+
+export const MUDFLAT_BLEED_START_MESSAGE = "앗 따가워, 피가 난다! 호미질로 진흙을 발라야겠어.";
+export const MUDFLAT_BOSS_BLEED_START_MESSAGE = "집게에 베여 피가 난다! 호미질로 진흙을 발라야겠어.";
+export const MUDFLAT_MUD_PACK_MESSAGE = "갯벌 진흙을 발랐더니 피가 멎었다!";
+
 export function mudflatPufferMovementForAge(ageSeconds = 0) {
   const safeAge = Math.max(0, Number(ageSeconds) || 0);
   return safeAge < 8 ? "wander" : "oval";
