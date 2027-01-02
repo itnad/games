@@ -130,6 +130,14 @@
     주변이 비는 문제는 되돌리기가 풀고, 상한을 240으로 올린 몫은 화면 안의 쫓아오는 게를 약 60% 늘립니다(난이도 상승). 계산 시간에는 감독 AI의 판단 비용이 들어 있어 일반 플레이보다 큽니다. 실제 폰의 그래픽 처리 비용은 재지 못했습니다.
 - 큰 이미지는 표시 크기를 먼저 예약하고, 실제 표시용 WebP와 보존용 원본을 구분합니다.
 
+### 화면 보호: 세로 고정과 확대 방지
+
+`app/mudflat-viewport-guard.js`의 `installMudflatViewportGuard`를 `MudflatSurvivorGame`이 화면에 있는 동안 켭니다(메뉴·원정·정비 화면 모두).
+
+- **세로 고정**: 브라우저 탭에서는 화면 방향을 잠글 수 없습니다(전체 화면·설치형 앱에서만 `screen.orientation.lock`이 됩니다. 시도는 하되 거절되면 아래 방식이 대신합니다). 폰이 가로가 되면(`(pointer: coarse)`, 가로 > 세로, 짧은 쪽 560px 이하, 회전각 90·270도) `<html>`에 `data-ms-portrait-lock="left|right"`와 `--ms-lock-w`(화면 높이)·`--ms-lock-h`(화면 너비)를 달고, 스타일이 게임 영역(`.game-readability-scope[data-game-id="mudflat-survivor"]`)을 세로 크기로 만들어 90도 돌려 그립니다. 기기를 세로로 쥔 사람에게는 화면이 돌아가지 않은 것처럼 보입니다. 태블릿·데스크톱과 원래 가로가 기본인 기기는 돌리지 않습니다.
+- 돌려 그리는 동안 지켜야 할 것: (1) 화면 높이를 쓰는 배치는 `100dvh` 대신 `var(--ms-vh, 100dvh)`를 씁니다. (2) 폰 너비 미디어 쿼리에는 `(orientation:landscape) and (pointer:coarse) and (max-height:…)` 조건이 함께 붙어 있습니다. 새 `max-width` 쿼리를 넣을 때도 붙입니다(테스트가 검사). (3) 손가락 좌표를 직접 쓰는 코드는 `mudflatPortraitLockDelta`로 이동량을 게임 좌표로 바꿉니다(현재 조이스틱). (4) 돌려 그린 상자의 `getBoundingClientRect`는 가로·세로가 뒤바뀌므로 크기는 `offsetWidth/Height`로 읽습니다. (5) 스크롤 상자에 `overflow-x: hidden`을 두면 터치로 스크롤되지 않으므로(브라우저가 화면 기준 방향으로 판단) 세로 고정일 때는 `overflow: auto`로 풉니다.
+- **확대 방지**: 게임 캔버스는 `touch-action: none`이라 한번 확대되면 손가락으로 되돌릴 수 없습니다. 그래서 확대 자체를 막습니다: 뷰포트 설정을 `maximum-scale=1, user-scalable=no`로 바꾸고, `body`에 `touch-action: pan-x pan-y`(스크롤만 허용), 두 손가락이 함께 움직이는 `touchmove`를 취소합니다(누르기는 막지 않아 조이스틱을 쥔 채 버튼을 누를 수 있음). 그래도 확대된 상태(`visualViewport.scale > 1.02`)가 감지되면 뷰포트 설정을 같은 뜻의 다른 문자열로 다시 써서 브라우저가 배율을 1로 되돌리게 합니다. 게임을 나가면 설정을 원래대로 돌려놓습니다.
+
 ### 마법 효과 그리기
 
 파이어볼·불구덩이·화염 방사·번개 체인·낙뢰는 캔버스에 직접 그리는 연출이며 게임 판정과 저장에는 영향을 주지 않습니다.

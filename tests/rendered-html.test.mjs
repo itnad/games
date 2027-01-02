@@ -636,8 +636,8 @@ test("folds the mudflat departure panel and keeps its guide out of the active HU
   assert.match(source, /new ResizeObserver\(updateSpace\)/);
   assert.match(styles, /\.ms-departure-details\[hidden\]\{display:none\}/);
   assert.match(styles, /\.ms-departure\.is-collapsed \.ms-primary\{[^}]*min-height:40px/);
-  assert.match(styles, /@media\(max-width:720px\)\{\.ms-departure\.is-collapsed/);
-  assert.match(styles, /@media\(max-width:720px\)\{\.ms-departure:not\(\.is-collapsed\)\{padding:20px 12px 10px\}/);
+  assert.match(styles, /@media\(max-width:720px\)[^{]*\{\.ms-departure\.is-collapsed/);
+  assert.match(styles, /@media\(max-width:720px\)[^{]*\{\.ms-departure:not\(\.is-collapsed\)\{padding:20px 12px 10px\}/);
   assert.match(styles, /\.ms-departure:not\(\.is-collapsed\) \.ms-departure-toggle\{right:12px;top:12px;width:40px;min-height:34px\}/);
   assert.match(styles, /\.ms-departure:not\(\.is-collapsed\) \.ms-departure-copy\{padding-right:52px!important\}/);
   assert.match(page, /const INLINE_GUIDE_GAMES = new Set<GameId>\(\["mudflat-survivor", "stardraft"\]\)/);
@@ -2220,7 +2220,7 @@ test("uses an invisible relative-drag joystick for Mudflat Survivor", async () =
   assert.match(styles, /\.ms-layer button:not\(:disabled\)\{-webkit-tap-highlight-color:transparent;touch-action:manipulation/);
   assert.match(styles, /\.ms-defeat-art\{display:block;width:min\(310px,76vw\);height:auto;aspect-ratio:980\/404;object-fit:contain;margin:0 auto 16px;/);
   assert.match(styles, /\.ms-result\.defeat \.ms-result-grid\{[^}]*grid-template-columns:repeat\(4,minmax\(0,1fr\)\)/);
-  assert.match(styles, /@media\(max-width:600px\)\{[\s\S]*?\.ms-result\.defeat \.ms-result-grid\{[^}]*grid-template-columns:repeat\(4,minmax\(0,1fr\)\)/);
+  assert.match(styles, /@media\(max-width:600px\)[^{]*\{[\s\S]*?\.ms-result\.defeat \.ms-result-grid\{[^}]*grid-template-columns:repeat\(4,minmax\(0,1fr\)\)/);
   assert.match(styles, /\.ms-layer section>div button:not\(:disabled\):active\{transform:translateY\(1px\) scale\(\.982\)/);
   assert.match(styles, /\.ms-layer\.pause \.ms-primary:not\(:disabled\):active/);
   assert.match(source, /function drawMudflat\(/);

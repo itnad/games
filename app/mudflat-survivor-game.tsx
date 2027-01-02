@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { installMudflatViewportGuard, mudflatPortraitLockDelta } from "./mudflat-viewport-guard.js";
 import { advanceLumiMotion, createLumiMotion, lumiTongPose } from "./mudflat-lumi-animation.js";
 import { drawLumiGatherer, loadLumiArt } from "./mudflat-lumi-renderer";
 import { GameObjectiveGuide } from "./game-objective-guide";
@@ -2959,6 +2960,9 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
     };
   }, [clearLumiHold, mode, screen]);
 
+  // 화면 보호: 폰이 가로로 돌아가도 세로 모양을 유지하고, 확대된 채 돌아오지 못하는 상황을 막는다.
+  useEffect(() => installMudflatViewportGuard(document, window), []);
+
   useEffect(() => {
     if (screen !== "camp") {
       const frame = window.requestAnimationFrame(() => setDepartureCollapsed(true));
@@ -2966,7 +2970,7 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
     }
     const panel = departureRef.current;
     if (!panel) return;
-    const updateSpace = () => setDepartureSpace(Math.ceil(panel.getBoundingClientRect().height) + 32);
+    const updateSpace = () => setDepartureSpace(Math.ceil(panel.offsetHeight) + 32);
     updateSpace();
     const observer = new ResizeObserver(updateSpace);
     observer.observe(panel);
@@ -5913,7 +5917,9 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
       tapState.count = 0;
       tapState.lastTapAt = 0;
     }
-    const vector = mudflatJoystickVector(event.clientX - joystick.originX, event.clientY - joystick.originY);
+    // 세로 고정으로 화면을 돌려 그리는 동안에는 손가락 이동량을 게임 좌표로 바꾼다.
+    const drag = mudflatPortraitLockDelta(event.clientX - joystick.originX, event.clientY - joystick.originY, document.documentElement.dataset.msPortraitLock);
+    const vector = mudflatJoystickVector(drag.x, drag.y);
     joystick.x = vector.x; joystick.y = vector.y;
   };
   const pointerEnd = (event: ReactPointerEvent<HTMLCanvasElement>) => {
