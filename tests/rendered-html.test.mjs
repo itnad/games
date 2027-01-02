@@ -1077,7 +1077,7 @@ test("keeps StarDraft in its own app/stardraft folder as a public mobile game at
   // 부대 지휘는 병력 탭에 늘 펼쳐 두고(병력 탭을 떠나면 고른 부대가 풀린다), 건물 강제공격도 병력 탭의 공격 목표에 있다. 바꿔도 고른 부대는 풀리지 않는다.
   assert.match(gameSource, /const RACE_SHORT: Record<StwRaceId, string> = \{ protoss: "프토", terran: "테란", zerg: "저그" \}/);
   assert.match(gameSource, /<strong>\{stwClock\(game\.time\)\}<\/strong><span className="stw-brand">/);
-  assert.match(gameSource, /<\/span><\/div>\n\s*\{\/\* 일시정지: 맨 위 오른쪽\.[^\n]*\n\s*<div className="stw-speed">/);
+  assert.match(gameSource, /stw-top-note[^\n]*\n\s*\}\)\(\)\}\n\s*\{\/\* 일시정지: 맨 위 오른쪽\.[^\n]*\n\s*<div className="stw-speed">/);
   assert.match(gameSource, /<div className="stw-status" inert=\{locked \|\| undefined\}>\s*<div className="stw-status-row">\s*<QueueStrip /);
   assert.match(gameSource, /const shown = overflow \? items\.slice\(0, fit - 1\) : items;/);
   assert.match(gameSource, /<nav className="stw-tabs">[\s\S]*?<\/nav>\s*<EconLine game=\{game\} \/>/);
@@ -1085,6 +1085,11 @@ test("keeps StarDraft in its own app/stardraft folder as a public mobile game at
   assert.match(gameSource, /if \(item\.id !== "army" && selected\.length\) setSelected\(\[\]\)/);
   assert.match(gameSource, /\[\["fight", "교전 우선"\], \["buildings", "건물 강제공격"\]\]/);
   assert.doesNotMatch(gameSource, /squadOpen|statusOpen|className="stw-focus"/);
+  // 소식·챙길 것은 지도를 가리지 않게 맨 위 일시정지 옆 두 줄 글씨로 보이고, 좁은 폰에서도 수입 숫자를 숨기지 않는다.
+  assert.match(gameSource, /className=\{`stw-top-note tone-/);
+  assert.doesNotMatch(gameSource, /stw-map-advice/);
+  assert.match(loadingLockCss, /\.stw-top-note \{[^}]*-webkit-line-clamp:2/);
+  assert.doesNotMatch(loadingLockCss, /\.stw-res em \{ display:none; \}/);
   assert.match(gameSource, /"dropRecall", "focus"\]/);
   assert.doesNotMatch(gameSource, /playerLog\.slice\(-6\)/);
   assert.doesNotMatch(gameSource, /className="stw-attack"|이 부대 출격/);
