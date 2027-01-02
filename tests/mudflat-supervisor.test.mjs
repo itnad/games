@@ -1144,13 +1144,14 @@ test("감독 AI는 지혈할 때도 복어 곁의 구멍은 고르지 않고, �
   const far = { id: 94, x: -360, y: 0, kind: "clam", progress: 0 };
   // 다가오지 않는 복어가 가까운 구멍 옆(100px)에 있다: 넓게(170px) 비워야 하므로 먼 구멍으로 간다.
   const puffer = { id: 95, type: "pufferfish", name: "복어", x: 220, y: 0, hp: 118, xp: 7, score: 68, size: 17.6, movement: "oval", speed: 0 };
-  const guarded = decideMudflatSupervisorMove(scene({ creatures: [puffer], clamHoles: [near, far], bleedSeconds: 40, memory: createMudflatSupervisorMemory() }));
+  // (집게가 없는 모드: 복어를 먼저 잡을 수 없으므로 바로 지혈할 구멍을 고른다.)
+  const guarded = decideMudflatSupervisorMove(scene({ creatures: [puffer], clamHoles: [near, far], bleedSeconds: 40, tongReach: 0, memory: createMudflatSupervisorMemory() }));
   assert.equal(guarded.targetKind, "clam");
   assert.equal(guarded.targetId, 94);
   // 복어가 없으면 가까운 구멍이 더 빨리 끝난다.
   assert.equal(decideMudflatSupervisorMove(scene({ clamHoles: [near, far], bleedSeconds: 40 })).targetId, 93);
   // 고를 구멍이 하나도 없으면 평소 판단으로 넘어간다(복어와 거리를 지킨다).
-  const none = decideMudflatSupervisorMove(scene({ creatures: [puffer], clamHoles: [near], bleedSeconds: 40, memory: createMudflatSupervisorMemory() }));
+  const none = decideMudflatSupervisorMove(scene({ creatures: [puffer], clamHoles: [near], bleedSeconds: 40, tongReach: 0, memory: createMudflatSupervisorMemory() }));
   assert.notEqual(none.targetKind, "clam");
   assert.equal(Boolean(none.bleedCure), false);
 });
@@ -1189,4 +1190,37 @@ test("감독 AI는 멈추는 출혈 피해가 맞는 피해보다 넉넉히 클 
   assert.equal(Boolean(decideMudflatSupervisorMove(state({ hp: 120, maxHp: 400 })).bleedCure), false);
   // 출혈이 곧 끝나면(6초) 얻는 것이 적다 → 파지 않는다.
   assert.equal(Boolean(decideMudflatSupervisorMove(state({ hp: 400, maxHp: 400 }, { bleedSeconds: 6 })).bleedCure), false);
+});
+
+test("감독 AI는 출혈 중이면 복어를 먼저 잡고, 그 다음에 지혈한다", () => {
+  const hole = { id: 101, x: -120, y: 0, kind: "clam", progress: 0 };
+  const still = (overrides = {}) => ({ id: 102, type: "pufferfish", name: "복어", x: 300, y: 0, hp: 118, xp: 7, score: 68, size: 17.6, movement: "oval", speed: 0, ...overrides });
+  const state = (extra = {}) => scene({ clamHoles: [hole], bleedSeconds: 40, tongReach: 84, memory: createMudflatSupervisorMemory(), ...extra });
+  // 다가오지 않는 복어가 300px에 있고 안전한 구멍도 있다: 구멍보다 복어가 먼저다. 집게가 닿는 거리까지 다가간다.
+  const hunt = decideMudflatSupervisorMove(state({ creatures: [still()] }));
+  assert.equal(hunt.targetKind, "creature");
+  assert.equal(hunt.targetId, 102);
+  assert.equal(hunt.intent, "지혈 전에 복어 먼저 채집 중");
+  assert.ok(hunt.x > .2, `복어 쪽으로 다가간다: ${JSON.stringify(hunt)}`);
+  // 지킬 거리는 예전의 132px가 아니라 집게가 닿는 구간 안이고, 접촉 반경(크기 + 17)보다는 넉넉히 바깥이다.
+  const band = mudflatSupervisorAttackBand(still(), 84);
+  assert.ok(hunt.desiredDistance >= band.inner && hunt.desiredDistance <= band.outer && hunt.desiredDistance > 17.6 + 17 + 20, `지킬 거리 ${hunt.desiredDistance}`);
+  // 그 거리에 서면 더 다가가지 않고 집게가 때리게 둔다.
+  const inBand = decideMudflatSupervisorMove(state({ creatures: [still({ x: hunt.desiredDistance })] }));
+  assert.equal(inBand.targetKind, "creature");
+  assert.ok(Math.hypot(inBand.x, inBand.y) < .05, JSON.stringify(inBand));
+  // 쫓아오는 복어는 멀리(700px) 있어도 지혈보다 먼저 상대한다(출혈이 없으면 예전처럼 가까운 구멍으로 간다).
+  const chasing = chasePuffer({ x: 700, y: 0 });
+  assert.equal(decideMudflatSupervisorMove(state({ creatures: [chasing] })).targetKind, "creature");
+  assert.equal(decideMudflatSupervisorMove(state({ creatures: [chasing], bleedSeconds: 0 })).targetKind, "clam");
+  // 다가오지 않는 먼 복어(600px)는 두고 지혈부터 한다.
+  const farStill = decideMudflatSupervisorMove(state({ creatures: [still({ x: 600 })] }));
+  assert.equal(farStill.targetKind, "clam");
+  assert.equal(farStill.bleedCure, true);
+  // 복어가 없어지면(잡았으면) 지혈할 구멍으로 간다.
+  const after = decideMudflatSupervisorMove(state({ creatures: [] }));
+  assert.equal(after.targetKind, "clam");
+  assert.equal(after.intent, "지혈하러 구멍으로 이동 중");
+  // 출혈이 없으면 다가오지 않는 복어에게는 예전처럼 132px 거리를 지킨다.
+  assert.equal(decideMudflatSupervisorMove(state({ creatures: [still({ x: 132 })], clamHoles: [], bleedSeconds: 0 })).desiredDistance, 132);
 });

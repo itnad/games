@@ -63,6 +63,7 @@ const DIG_KEEP_MARGIN = .1;          // 시작한 호미질은 이 여유만 남
 const BOSS_SYNC_GAIN = 2.5;          // 집게가 보스 위에 있을 때, 중심에서 벗어난 각도를 되돌리는 세기(1/s)
 const BOSS_GIVE_UP_SECONDS = 9;      // 이만큼 상대해 본 뒤, 돌아가야 할 때까지 잡을 속도가 안 나오면 그만둔다
 const BOSS_GIVE_UP_RATIO = 1.8;      // 남은 체력이 "지금 속도 × 남은 시간"의 이 배수를 넘으면 가망 없음
+const BLEED_PUFFER_HUNT_RANGE = 520;  // 출혈 중에는 이 거리 안의 복어(쫓아오는 복어는 보이는 거리 전부)를 지혈보다 먼저 잡는다
 const BLEED_SEARCH_RANGE = 1100;     // 출혈 중에는 평소(720)보다 먼 구멍까지 지혈하러 간다
 const BLEED_WORTH_MARGIN = 1;        // 걸어가서 파는 시간이 남은 출혈 시간보다 이만큼(초) 이상 짧아야 간다
 const BLEED_KEEP_SECONDS = 1.5;      // 가던(파던) 구멍은 다른 구멍이 출혈 이만큼(초)어치 이상 이득이어야 바꾼다
@@ -305,15 +306,17 @@ function targetForState(state, memory) {
     : [];
   const kiteIds = new Set(chasers.map((item) => item.id));
   const contactGap = (item) => distance(state.player, item) - item.size - CONTACT_MARGIN;
-  const creatureTarget = (creature) => {
+  // hunt: 다가오지 않는 복어도 집게가 닿는 거리까지 다가가 잡는다(출혈 중 복어 먼저 잡기). 넓은 위험 벽 대신 접촉 반경
+  // 바로 바깥만 막도록 물러나며 상대하는 목록(kiteIds)에 넣고, 복어가 다가오기 시작하면 평소처럼 물러나며 상대한다.
+  const creatureTarget = (creature, hunt = false) => {
     const cautious = isCautious(creature);
     const approach = approachSpeed(memory, creature);
     const kite = tongReach > 0 && approach >= KITE_MIN_APPROACH;
     // 다가오지 않는 복어와 보스는 예전처럼 한 거리(132)를 지키고, 그 밖에는 지금 집게가 실제로 닿는 거리 구간에 머문다.
-    const band = cautious && !kite ? null : mudflatSupervisorAttackBand(creature, tongReach);
+    const band = cautious && !kite && !hunt ? null : mudflatSupervisorAttackBand(creature, tongReach);
     return {
       kind: "creature", point: creature, targetId: creature.id, key: targetKey("creature", creature), creature, band,
-      kite, approach, kiteIds, cautious,
+      kite, approach, kiteIds: hunt ? new Set([...kiteIds, creature.id]) : kiteIds, cautious,
       // 복어·보스에게서 물러나는 걸음은 지형 감속을 예상 간격 계산에 넣지만, 물골 안으로 물러나면 68% 속도로 돌진 복어(약 137)에게
       // 따라잡혀 연속 접촉·출혈이 난다(3단계 감독 로그). 그래서 평소(260)보다 낮은 벌점(120)으로 마른 땅 쪽 걸음을 고르게 한다.
       // 느린 일반 게를 상대할 때는 벌점을 그대로 둔다: 깊은 펄·물골에 서서 게를 잡다가 돌진 복어를 만나면 따라잡힌다.
@@ -333,10 +336,22 @@ function targetForState(state, memory) {
     .filter((entry) => entry.eta < KITE_ENGAGE_SECONDS)
     .sort((left, right) => left.eta - right.eta)[0];
 
-  // 지혈 우선: 출혈 중이면(복어·대왕 박하지 접촉) 보스·경험치·게·바위보다 먼저, 계산상 이득인 구멍 가운데 가장 이득이 큰
-  // 구멍으로 달려가 호미질을 끝낸다. 직접 호미질을 끝내면 진흙 지혈로 출혈이 멈춘다(호미봇이 맡은 구멍은 목록에 없다).
-  // 캠프 급귀환·돌발 물살 대피는 이보다 위에서 이미 골랐다. 이득인 구멍이 없으면 아래의 평소 판단으로 넘어간다.
+  // 출혈 중의 순서: ① 복어 먼저 잡기 → ② 지혈. 캠프 급귀환·돌발 물살 대피는 이보다 위에서 이미 골랐다.
+  // ① 복어가 곁에 남아 있으면 구멍을 파는 동안 다시 찔려 출혈이 새로 시작되고, 복어 둘레의 구멍은 고를 수도 없다.
+  //    그래서 쫓아오는 복어(보이는 거리 전부)와 가까이 있는 복어(BLEED_PUFFER_HUNT_RANGE)를 집게로 먼저 잡는다.
+  //    여럿이면 가장 먼저 닿을 복어부터. 집게가 없거나, 체력이 줄지 않아 잠시 포기한 복어는 건너뛴다.
+  // ② 지혈: 보스·경험치·게·바위보다 먼저, 계산상 이득인 구멍 가운데 가장 이득이 큰 구멍으로 달려가 호미질을 끝낸다.
+  //    직접 호미질을 끝내면 진흙 지혈로 출혈이 멈춘다(호미봇이 맡은 구멍은 목록에 없다). 이득인 구멍이 없으면 평소 판단으로 넘어간다.
   if (bleedSeconds > 0) {
+    const bleedPuffer = tongReach > 0
+      ? collectible
+        .filter((item) => item.type === "pufferfish"
+          && (approachSpeed(memory, item) >= KITE_MIN_APPROACH || distance(state.player, item) <= BLEED_PUFFER_HUNT_RANGE))
+        .reduce((best, item) => !best || contactGap(item) < contactGap(best) ? item : best, null)
+      : null;
+    if (bleedPuffer) {
+      return { ...creatureTarget(bleedPuffer, true), bleedHunt: true, intent: `지혈 전에 ${bleedPuffer.name ?? "복어"} 먼저 채집 중` };
+    }
     const cure = state.clamHoles
       .filter((hole) => allowed("clam", hole))
       .map((hole) => bleedCurePlan(hole))
