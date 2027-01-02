@@ -74,6 +74,21 @@ const BLEED_DEFAULT_CONTACT_DAMAGE = 12; // 게임이 접촉 피해량을 넘겨
 const BLEED_TANK_BENEFIT = 1.5;      // 맞으면서 팔 때는 멈추는 출혈 피해가 맞는 피해의 이 배수 이상이어야 한다
 const BLEED_TANK_HP_FLOOR = .2;      // 맞으면서 판 뒤에도 체력이 최대 체력의 이 비율 넘게 남아야 한다
 const BOSS_MIN_HP_RATIO = .3;        // 내 체력이 이 비율 아래면 대왕 박하지를 상대하지 않는다
+// 대왕 박하지 기술 회피(3단계부터). 돌진은 0.6초 준비 뒤 "그 순간의 내 자리"로 0.55초 동안 420px/s로 달려온다(231px).
+// 내 속도(약 155)로는 방향이 정해진 뒤에 곧장 뒤로 달아나면 따라잡히고, 옆으로 비켜도 그때 거리가 약 210px은 되어야 스쳐 지나간다.
+// 그래서 기술을 쉬는 시간이 끝나 갈 때 미리 거리를 벌리고, 방향이 정해진 뒤에는 옆으로 비킨다.
+const BOSS_DODGE_HOLD = MUDFLAT_SUPERVISOR_DECISION_SECONDS + .04; // 지금 고른 방향이 다음 판단까지 유지되는 시간(초)
+const BOSS_DODGE_STEP = .025;        // 기술을 내다볼 때의 시간 간격(초)
+const BOSS_DODGE_SAFE_GAP = 26;      // 평소 판단대로 움직여도 접촉 반경 바깥으로 이만큼 남으면 그대로 둔다(px)
+const BOSS_DODGE_FULL_GAP = 44;      // 피하는 동안에는 이만큼 남을 때까지 간격을 더 벌린다(px)
+const BOSS_DODGE_JUMP_SAFE_GAP = 8;  // 점프 착지 반경 바깥으로 남아야 하는 간격(px). 0.7초에 약 108px을 가므로 여유가 작다
+const BOSS_DODGE_JUMP_PAD = 16;      // 착지 피해 반경에 게임이 더하는 여유(px)
+const BOSS_DODGE_DIRECTIONS = 24;
+const BOSS_DODGE_CRAB_COST = 1300;   // 피하는 길에서 일반 게에게 한 번 닿는 손해
+const BOSS_DODGE_HIT_COST = 6500;    // 보스에게 맞는 손해를 길 벌점 단위로 본 값(바위 충돌 12,000)
+const BOSS_AVOID_MARGIN = 80;        // 상대하지 않을 때는 보스가 기술을 시작하는 거리(460px)보다 이만큼 더 떨어진다
+const BOSS_AVOID_RELEASE_MARGIN = 170; // 한번 피하기 시작하면 이만큼 더 떨어질 때까지 계속 피한다
+const BOSS_DEFAULT_ENGAGE_RANGE = 460;
 const BOSS_DEADLINE = MUDFLAT_RUN_SECONDS - MUDFLAT_RETURN_GUIDE_SECONDS; // 귀환 알림이 뜨면 대왕 박하지를 두고 돌아간다
 const CAMP_RUSH_SLACK = 3;           // 밀물까지 남은 시간에서 직선 귀환 시간을 뺀 여유가 이보다 적으면 게를 스치며 곧장 간다
 const CAMP_OPTION_SAFETY_SECONDS = 1.6;
@@ -93,7 +108,7 @@ const normalized = (x, y) => {
  * 게임은 원정마다 하나를 만들어 매 판단에 넘긴다. 넘기지 않으면 판단마다 새로 만들어 예전처럼 기억 없이 움직인다.
  */
 export function createMudflatSupervisorMemory() {
-  return { blocked: new Map(), route: null, progress: null, chases: new Map(), escapeTarget: null, heading: { x: 0, y: 0 }, headingKey: null, tracks: new Map(), boss: null };
+  return { blocked: new Map(), route: null, progress: null, chases: new Map(), escapeTarget: null, heading: { x: 0, y: 0 }, headingKey: null, tracks: new Map(), boss: null, bossAvoid: null, bossDodge: null, bossDodgeHeading: null };
 }
 
 const targetKey = (kind, item) => `${kind}:${item.id ?? `${Math.round(item.x)},${Math.round(item.y)}`}`;
@@ -336,6 +351,33 @@ function targetForState(state, memory) {
     .filter((entry) => entry.eta < KITE_ENGAGE_SECONDS)
     .sort((left, right) => left.eta - right.eta)[0];
 
+  // 대왕 박하지를 상대하지 않을 때(내 체력이 30% 아래이거나, 제시간에 못 잡아 그만둔 뒤): 기술을 쓰는 단계에서는 보스가 기술을
+  // 시작하는 거리 밖으로 물러난다. 보스는 걸음이 느려(28px/s) 돌진으로만 거리를 좁히므로, 그 거리 밖에 있으면 돌진 자체가 나오지 않는다.
+  // 예전에는 체력 20%로도 보스 곁 120~220px에서 게·경험치를 줍다가 돌진을 두 번 맞고 쓰러졌다(3단계 감독 로그).
+  // 귀환 알림 뒤에는 캠프로 돌아가는 것이 먼저다(돌진은 아래 회피가 맡는다).
+  const liveBoss = state.creatures.find((item) => item.boss && liveCreature(item)) ?? null;
+  const bossHasSkills = Array.isArray(state.bossSkillIds) && state.bossSkillIds.length > 0;
+  const hpRatio = (Number(state.player.hp) || 0) > 0 && (Number(state.player.maxHp) || 0) > 0 ? state.player.hp / state.player.maxHp : 1;
+  const avoidBoss = Boolean(liveBoss && bossHasSkills && !returnPlan && (hpRatio < BOSS_MIN_HP_RATIO || !allowed("creature", liveBoss)));
+  if (avoidBoss) {
+    const engage = Math.max(0, Number(state.bossSkillStats?.engageRange) || BOSS_DEFAULT_ENGAGE_RANGE);
+    const range = distance(state.player, liveBoss);
+    if (range < engage + (memory.bossAvoid === liveBoss.id ? BOSS_AVOID_RELEASE_MARGIN : BOSS_AVOID_MARGIN)) {
+      memory.bossAvoid = liveBoss.id;
+      let away = normalized(state.player.x - liveBoss.x, state.player.y - liveBoss.y);
+      if (Math.hypot(away.x, away.y) < .5) away = normalized(state.retreatDirection?.x ?? 1, state.retreatDirection?.y ?? 0);
+      return {
+        kind: "boss-evade", point: { x: state.player.x + away.x * 260, y: state.player.y + away.y * 260 },
+        intent: `멀리 피하는 중 · ${liveBoss.name ?? "대왕 박하지"}`,
+        desiredDistance: 0, hurry: true, kiteIds: pursuerIds, terrainWeight: KITE_TERRAIN_WEIGHT,
+        // 물러나는 길에 있는 게는 가까이 붙었을 때만 비켜 간다: 넓은 무리 벌점을 그대로 두면 앞의 게 한 마리를 피하느라
+        // 보스 쪽으로 되돌아간다.
+        crowdSoft: { range: 34, weight: 5 },
+      };
+    }
+    memory.bossAvoid = null;
+  } else memory.bossAvoid = null;
+
   // 출혈 중의 순서: ① 복어 먼저 잡기 → ② 지혈. 캠프 급귀환·돌발 물살 대피는 이보다 위에서 이미 골랐다.
   // ① 복어가 곁에 남아 있으면 구멍을 파는 동안 다시 찔려 출혈이 새로 시작되고, 복어 둘레의 구멍은 고를 수도 없다.
   //    그래서 쫓아오는 복어(보이는 거리 전부)와 가까이 있는 복어(BLEED_PUFFER_HUNT_RANGE)를 집게로 먼저 잡는다.
@@ -543,7 +585,8 @@ function targetForState(state, memory) {
   if (workIsSafe && workPhase === 1 && (state.rockerLevel ?? 0) > 0 && nearestRock) return rockTarget(nearestRock);
 
   if (collectible.length > 0) {
-    const creature = collectible.reduce((best, item) => {
+    // 피하기로 한 대왕 박하지는 잡을 대상으로 고르지 않는다(골라 두면 다가올 때까지 서서 기다린다).
+    const creature = collectible.filter((item) => !(avoidBoss && item.boss)).reduce((best, item) => {
       const range = distance(state.player, item);
       const dangerPenalty = item.type === "pufferfish" ? 320 : item.boss ? 180 : 0;
       const value = (item.xp ?? 0) * 42 + (item.score ?? 0) * .16 + (item.boss ? 260 : 0) - range - dangerPenalty;
@@ -792,7 +835,7 @@ function routeWaypoint(player, route) {
 const ROUTED_KINDS = new Set(["clam", "rock", "pickup", "camp", "safe-zone"]);
 const RELEASABLE_KINDS = new Set(["clam", "rock", "pickup"]);
 
-export function decideMudflatSupervisorMove(state) {
+function decideCore(state) {
   const memory = state.memory ?? createMudflatSupervisorMemory();
   const elapsed = Number(state.elapsed) || 0;
   for (const [key, until] of memory.blocked) if (until <= elapsed) memory.blocked.delete(key);
@@ -893,7 +936,7 @@ export function decideMudflatSupervisorMove(state) {
       const rate = Math.max(0, fight.startHp - creature.hp) / fight.engaged;
       if (creature.hp > rate * Math.max(0, BOSS_DEADLINE - elapsed) * BOSS_GIVE_UP_RATIO) {
         release(target, 90, "boss-out-of-time");
-        return decideMudflatSupervisorMove({ ...state, memory, lockedTargetKind: null, lockedTargetId: null, releasedSoFar: released });
+        return decideCore({ ...state, memory, lockedTargetKind: null, lockedTargetId: null, releasedSoFar: released });
       }
     }
     memory.progress = null;
@@ -1115,7 +1158,7 @@ export function decideMudflatSupervisorMove(state) {
     else if (elapsed - memory.progress.at > NO_PROGRESS_SECONDS) {
       if (RELEASABLE_KINDS.has(target.kind)) {
         release(target, NO_PROGRESS_BLOCK_SECONDS, "no-progress");
-        return decideMudflatSupervisorMove({ ...state, memory, lockedTargetKind: null, lockedTargetId: null, releasedSoFar: released });
+        return decideCore({ ...state, memory, lockedTargetKind: null, lockedTargetId: null, releasedSoFar: released });
       }
       memory.route = null;
       memory.progress = { key: progressKey, best: currentGoalError, at: elapsed };
@@ -1175,6 +1218,221 @@ export function decideMudflatSupervisorMove(state) {
     urgent: tooClose || Boolean(target.hurry),
     released,
   };
+}
+
+/**
+ * 대왕 박하지 돌진을 게임 규칙대로 내다본다. 지금 first 방향으로 hold초(그리고 돌진 방향이 정해질 때까지는 보스에게서 멀어지는 쪽으로)
+ * 움직인 뒤, 방향이 정해지면 가장 잘 비키는 쪽으로 간다고 보고, 돌진이 끝날 때까지 접촉 반경 바깥으로 남는 가장 작은 간격(px)을 돌려준다.
+ * plan: { startIn(준비가 시작될 때까지, 쉬는 중일 때만), lockIn(방향이 정해질 때까지), dashLeft, speed, unit(이미 정해진 방향) }
+ */
+function bossChargeGap(player, boss, first, firstSpeed, speedAt, plan, radius) {
+  let px = player.x; let py = player.y; let bx = boss.x; let by = boss.y;
+  let ux = plan.unit?.x ?? 0; let uy = plan.unit?.y ?? 0;
+  let locked = Boolean(plan.unit);
+  let dashLeft = plan.dashLeft;
+  // 돌진하는 동안의 간격만 센다: 그 전에 보스 곁에 서 있는 것(둘레를 돌며 상대하는 84px)은 평소 판단의 몫이다.
+  let gap = Infinity;
+  const walk = Math.max(0, Number(boss.speed) || 0);
+  const advance = (vx, vy, seconds, at) => {
+    // 쉬는 시간에는 보스가 걸어서 따라오고, 준비 중에는 제자리에 선다. 방향이 정해지면 그 방향으로만 달린다.
+    if (!locked && at < plan.startIn) {
+      const range = Math.hypot(px - bx, py - by) || 1;
+      bx += (px - bx) / range * walk * seconds; by += (py - by) / range * walk * seconds;
+    } else if (locked && dashLeft > 0) {
+      const run = Math.min(seconds, dashLeft);
+      bx += ux * plan.speed * run; by += uy * plan.speed * run; dashLeft -= run;
+    }
+    px += vx * seconds; py += vy * seconds;
+    if (locked) gap = Math.min(gap, Math.hypot(px - bx, py - by) - radius);
+  };
+  let at = 0;
+  const until = Math.max(BOSS_DODGE_HOLD, plan.lockIn);
+  while (at < until - 1e-6) {
+    if (!locked && at >= plan.lockIn - 1e-6) {
+      const range = Math.hypot(px - bx, py - by) || 1;
+      ux = (px - bx) / range; uy = (py - by) / range; locked = true;
+    }
+    const seconds = Math.min(BOSS_DODGE_STEP, until - at, !locked && plan.lockIn - at > 1e-6 ? plan.lockIn - at : Infinity);
+    if (at < BOSS_DODGE_HOLD - 1e-6) advance(first.x * firstSpeed, first.y * firstSpeed, seconds, at);
+    else {
+      // 물골·깊은 펄로 물러나면 그만큼 덜 벌어진다: 걸음마다 그 자리의 속도로 센다.
+      const range = Math.hypot(px - bx, py - by) || 1;
+      const speed = speedAt({ x: px, y: py });
+      advance((px - bx) / range * speed, (py - by) / range * speed, seconds, at);
+    }
+    at += seconds;
+  }
+  if (!locked) {
+    const range = Math.hypot(px - bx, py - by) || 1;
+    ux = (px - bx) / range; uy = (py - by) / range; locked = true;
+  }
+  if (dashLeft <= 0) return gap;
+  // 방향이 정해진 뒤: 돌진 방향 기준으로 비스듬히 비키는 각도 가운데 가장 넓게 벌어지는 쪽.
+  let best = -Infinity;
+  const state = { px, py, bx, by, dashLeft };
+  const speed = speedAt({ x: px, y: py });
+  for (const degrees of [0, 35, -35, 55, -55, 68, -68, 80, -80, 95, -95, 120, -120]) {
+    const angle = degrees * Math.PI / 180;
+    const vx = (ux * Math.cos(angle) - uy * Math.sin(angle)) * speed;
+    const vy = (ux * Math.sin(angle) + uy * Math.cos(angle)) * speed;
+    let qx = state.px; let qy = state.py; let cx = state.bx; let cy = state.by; let left = state.dashLeft; let least = Infinity;
+    while (left > 1e-6) {
+      const seconds = Math.min(BOSS_DODGE_STEP, left);
+      cx += ux * plan.speed * seconds; cy += uy * plan.speed * seconds; qx += vx * seconds; qy += vy * seconds; left -= seconds;
+      least = Math.min(least, Math.hypot(qx - cx, qy - cy) - radius);
+    }
+    best = Math.max(best, least);
+  }
+  return Math.min(gap, best);
+}
+
+/**
+ * 대왕 박하지 점프 공격을 내다본다. 준비(0.4초)가 끝나는 순간의 내 자리가 착지 지점으로 찍히고, 0.7초 뒤 그 둘레(반경 + 16px)에
+ * 피해가 난다. 지금 first 방향으로 hold초 움직인 뒤에는 찍힌 자리에서 곧장 멀어진다고 보고, 착지 때 피해 반경 바깥으로 남는 간격(px)을 돌려준다.
+ * plan: { markIn(자리가 찍힐 때까지), landIn(착지까지), mark(이미 찍힌 자리) }
+ */
+function bossJumpGap(player, boss, first, firstSpeed, speedAt, plan, radius) {
+  let px = player.x; let py = player.y;
+  let mark = plan.mark ?? null;
+  // 서 있다가 움직이기 시작할 때의 방향: 찍히기 전에는 보스에게서 멀어지는 쪽.
+  let heading = normalized(first.x, first.y);
+  if (Math.hypot(heading.x, heading.y) < .5) heading = normalized(px - boss.x, py - boss.y);
+  if (Math.hypot(heading.x, heading.y) < .5) heading = { x: 1, y: 0 };
+  let at = 0;
+  while (at < plan.landIn - 1e-6) {
+    if (!mark && at >= plan.markIn - 1e-6) mark = { x: px, y: py };
+    const seconds = Math.min(BOSS_DODGE_STEP, plan.landIn - at, !mark && plan.markIn - at > 1e-6 ? plan.markIn - at : Infinity);
+    if (at < BOSS_DODGE_HOLD - 1e-6) { px += first.x * firstSpeed * seconds; py += first.y * firstSpeed * seconds; }
+    else {
+      const out = mark ? normalized(px - mark.x, py - mark.y) : heading;
+      const direction = Math.hypot(out.x, out.y) > .5 ? out : heading;
+      const speed = speedAt({ x: px, y: py });
+      px += direction.x * speed * seconds; py += direction.y * speed * seconds;
+    }
+    at += seconds;
+  }
+  if (!mark) mark = { x: px, y: py };
+  return Math.hypot(px - mark.x, py - mark.y) - radius;
+}
+
+/**
+ * 대왕 박하지 기술(돌진·점프 공격) 회피. 평소 판단(decision)대로 움직여도 안전하면 손대지 않고(null), 맞게 되면 가장 잘 피하는
+ * 방향으로 바꾼다. 돌진은 기술을 쉬는 시간이 끝나 갈 때부터 내다봐, 둘레를 돌며 상대하던 자리(84px)에서도 미리 거리를 벌린다.
+ * 게임은 보스 기술 목록(bossSkillIds)과 수치(bossSkillStats)를 넘기고, 보스의 기술 상태는 생물 정보(bossSkill·bossSkillPhase·
+ * bossSkillClock·chargeX/Y·jumpX/Y)에서 읽는다. 목록이 비어 있으면(1~2단계, 아이·쉬움 모드) 아무것도 하지 않는다.
+ */
+function bossSkillDodge(state, memory, decision) {
+  const skills = Array.isArray(state.bossSkillIds) ? state.bossSkillIds : [];
+  const stats = state.bossSkillStats;
+  const boss = skills.length > 0 && stats ? state.creatures.find((item) => item.boss && liveCreature(item)) : null;
+  if (!boss) { memory.bossDodge = null; return null; }
+  const speed = Math.max(40, Number(state.playerSpeed) || Number(state.player.speed) || DEFAULT_PLAYER_SPEED);
+  const slowAt = (point) => 1 - Math.min(.6, Math.max(0, Number(state.terrainRisk?.(point)) || 0) * .5);
+  const openSpeed = speed / slowAt(state.player);
+  const speedAt = (point) => openSpeed * slowAt(point);
+  const range = distance(state.player, boss);
+  const phase = Math.max(0, Number(boss.bossSkillPhase) || 0);
+  let kind = null; let plan = null; let radius = 0;
+  if (boss.bossSkill === "charge" && stats.charge) {
+    const { windup, duration } = stats.charge;
+    if (range > duration * stats.charge.speed + boss.size + CONTACT_MARGIN + speed * (windup + duration) + 80) { memory.bossDodge = null; return null; }
+    const unit = phase >= windup && Number.isFinite(boss.chargeX) && Number.isFinite(boss.chargeY) ? { x: boss.chargeX, y: boss.chargeY } : null;
+    kind = "charge"; radius = boss.size + CONTACT_MARGIN;
+    plan = { startIn: 0, lockIn: unit ? 0 : Math.max(0, windup - phase), dashLeft: Math.max(0, windup + duration - Math.max(phase, windup)), speed: stats.charge.speed, unit };
+  } else if (boss.bossSkill === "jump" && stats.jump) {
+    const { windup, air } = stats.jump;
+    const mark = Number.isFinite(boss.jumpX) && Number.isFinite(boss.jumpY) ? { x: boss.jumpX, y: boss.jumpY } : null;
+    kind = "jump"; radius = stats.jump.radius + BOSS_DODGE_JUMP_PAD;
+    plan = { markIn: mark ? 0 : Math.max(0, windup - phase), landIn: Math.max(0, windup + air - phase), mark };
+  } else if (!boss.bossSkill && stats.charge && skills.includes("charge") && (skills.length === 1 || boss.bossSkillPrev !== "charge")) {
+    // 쉬는 중: 다음 기술이 돌진일 수 있으면 남은 쉬는 시간 + 준비 시간 뒤의 돌진을 미리 내다본다.
+    const engage = Math.max(0, Number(stats.engageRange) || BOSS_DEFAULT_ENGAGE_RANGE);
+    if (range > engage + 40) { memory.bossDodge = null; return null; }
+    const startIn = Math.max(0, Number(boss.bossSkillClock ?? stats.firstDelay) || 0);
+    kind = "charge"; radius = boss.size + CONTACT_MARGIN;
+    plan = { startIn, lockIn: startIn + stats.charge.windup, dashLeft: stats.charge.duration, speed: stats.charge.speed, unit: null };
+  } else { memory.bossDodge = null; return null; }
+
+  const gapFor = (direction, magnitude) => {
+    const firstSpeed = magnitude <= 0 ? 0 : openSpeed * magnitude * slowAt({ x: state.player.x + direction.x * 20, y: state.player.y + direction.y * 20 });
+    return kind === "charge" ? bossChargeGap(state.player, boss, direction, firstSpeed, speedAt, plan, radius)
+      : bossJumpGap(state.player, boss, direction, firstSpeed, speedAt, plan, radius);
+  };
+  const safeGap = kind === "charge" ? BOSS_DODGE_SAFE_GAP : BOSS_DODGE_JUMP_SAFE_GAP;
+  const fullGap = kind === "charge" ? BOSS_DODGE_FULL_GAP : BOSS_DODGE_JUMP_SAFE_GAP + 14;
+  const wantedMagnitude = Math.min(1, Math.hypot(decision.x, decision.y));
+  const wanted = normalized(decision.x, decision.y);
+  // 평소 판단대로 다음 판단까지 움직인 뒤에 피하기 시작해도 넉넉하면 그대로 둔다. 한번 피하기 시작하면 간격이 더 넉넉해질 때까지
+  // 이어서 피한다(경계에서 다가갔다 물러났다 하며 떨지 않게).
+  if (gapFor(wanted, wantedMagnitude) >= (memory.bossDodge === boss.id ? fullGap : safeGap)) {
+    memory.bossDodge = null; memory.bossDodgeHeading = null;
+    return null;
+  }
+  memory.bossDodge = boss.id;
+
+  // 피하는 길의 비용. 바위·운석·느린 지형은 평소 벌점을 그대로 쓰고, 생물은 "닿는 자리"만 센다: 복어의 넓은 위험 벽이나 게 무리
+  // 벌점을 그대로 쓰면 그쪽을 돌아가느라 보스와 거리를 못 벌린다(3단계 감독 관찰에서 그렇게 두 번 스쳤다).
+  // 게에게 한 번 맞는 것은 보스에게 맞는 것의 1/5쯤으로 본다. 복어는 닿으면 출혈이 나므로 보스와 같게 본다.
+  const pathTarget = { kind: "boss-dodge", terrainWeight: KITE_TERRAIN_WEIGHT };
+  const groundState = { ...state, creatures: [] };
+  // 보스의 몸: 공중에 떠 있을 때(점프)는 닿지 않고, 달리는 중(돌진)에는 위의 예측이 맡는다. 그 밖에는(쉬는 중·준비 중) 서 있는
+  // 보스에게 걸어 들어가지 않게 막는다.
+  const bossBody = !(boss.bossSkill === "jump" && phase >= (stats.jump?.windup ?? 0)) && !(boss.bossSkill === "charge" && phase >= (stats.charge?.windup ?? 0));
+  const pathCost = (point, seconds) => {
+    let cost = hazardPenalty(point, groundState, pathTarget, false);
+    for (const creature of state.creatures) {
+      if (!liveCreature(creature)) continue;
+      if (creature.id === boss.id) {
+        const gap = distance(point, creature) - creature.size - CONTACT_MARGIN;
+        if (bossBody) cost += gap < 8 ? BOSS_DODGE_HIT_COST : gap < 30 ? (30 - gap) * 20 : 0;
+        continue;
+      }
+      // 쫓아오는 게는 그동안 다가온 만큼 가까워진 것으로 본다: 제자리에 서 있으면 곧 닿는 게를 "지금은 안 닿는다"고 보지 않게.
+      const gap = distance(point, creature) - Math.max(0, approachSpeed(memory, creature)) * seconds - creature.size - CONTACT_MARGIN;
+      if (isHighRisk(creature)) cost += gap < 8 ? BOSS_DODGE_HIT_COST * .8 : gap < 40 ? (40 - gap) * 8 : 0;
+      else if (gap < 4) cost += BOSS_DODGE_CRAB_COST + (4 - gap) * 8;
+    }
+    return cost;
+  };
+  let chosen = null;
+  for (let index = -1; index < BOSS_DODGE_DIRECTIONS + 1; index += 1) {
+    // -1: 제자리, 0: 평소 판단 방향 그대로, 그 밖에는 24방향 전속력.
+    const magnitude = index < 0 ? 0 : index === 0 ? wantedMagnitude : 1;
+    if (index === 0 && wantedMagnitude < .05) continue;
+    const angle = (index - 1) / BOSS_DODGE_DIRECTIONS * Math.PI * 2;
+    const direction = index < 0 ? { x: 0, y: 0 } : index === 0 ? wanted : { x: Math.cos(angle), y: Math.sin(angle) };
+    const gap = gapFor(direction, magnitude);
+    const stride = openSpeed * magnitude * slowAt({ x: state.player.x + direction.x * 20, y: state.player.y + direction.y * 20 }) * .3;
+    const ahead = { x: state.player.x + direction.x * stride, y: state.player.y + direction.y * stride };
+    let path = pathCost(ahead, .3);
+    if (magnitude > 0) path = Math.max(path, pathCost({ x: (state.player.x + ahead.x) / 2, y: (state.player.y + ahead.y) / 2 }, .15));
+    // 간격이 좁을수록 실제로는 맞을 가능성이 가파르게 커진다(게·지형·판단 지연). 보스에게 맞으면 접촉 피해에 출혈까지 더해져
+    // 게에게 한 번 맞는 것(길 벌점 약 1,200)의 대여섯 배 손해이므로, 앞을 막은 게를 피하느라 거리를 못 벌리는 쪽을 고르지 않게 한다.
+    const gapScore = gap >= fullGap ? 0 : gap >= 0 ? -BOSS_DODGE_HIT_COST * ((fullGap - gap) / fullGap) ** 1.5 : -BOSS_DODGE_HIT_COST + gap * 40;
+    const score = gapScore - path + (direction.x * wanted.x + direction.y * wanted.y) * wantedMagnitude * 30
+      + (memory.bossDodgeHeading ? (direction.x * memory.bossDodgeHeading.x + direction.y * memory.bossDodgeHeading.y) * 12 : 0);
+    if (!chosen || score > chosen.score) chosen = { direction, magnitude, score, gap };
+  }
+  memory.bossDodgeHeading = chosen.magnitude > 0 ? { x: chosen.direction.x, y: chosen.direction.y } : null;
+  const name = boss.name ?? "대왕 박하지";
+  return {
+    ...decision,
+    x: chosen.direction.x * chosen.magnitude,
+    y: chosen.direction.y * chosen.magnitude,
+    intent: kind === "jump" ? `점프 공격을 피하는 중 · ${name}` : boss.bossSkill ? `돌진을 피하는 중 · ${name}` : `돌진에 대비해 거리를 벌리는 중 · ${name}`,
+    urgent: true,
+    bossDodge: kind,
+  };
+}
+
+/**
+ * 감독 AI의 한 번의 판단. 목표를 고르고 그 목표로 가는 한 걸음을 정한 뒤(decideCore), 대왕 박하지가 기술을 쓰는 단계에서는
+ * 그 걸음으로 돌진·점프 공격을 맞게 되는지 내다봐 필요하면 피하는 걸음으로 바꾼다.
+ */
+export function decideMudflatSupervisorMove(state) {
+  const memory = state.memory ?? createMudflatSupervisorMemory();
+  const decision = decideCore({ ...state, memory });
+  return bossSkillDodge(state, memory, decision) ?? decision;
 }
 
 /**

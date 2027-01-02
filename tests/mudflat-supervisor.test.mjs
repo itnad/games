@@ -13,7 +13,7 @@ import {
   createMudflatSupervisorLog,
   serializeMudflatSupervisorLog,
 } from "../app/mudflat-supervisor-log.js";
-import { mudflatInWaterChannel } from "../app/mudflat-survivor-engine.js";
+import { mudflatBossSkillStats, mudflatInWaterChannel } from "../app/mudflat-survivor-engine.js";
 
 function scene(overrides = {}) {
   return {
@@ -1029,6 +1029,194 @@ test("감독 AI는 집게 회전에 맞춰 대왕 박하지 둘레를 돌아 귀
   assert.deepEqual(hopeless.released, [{ kind: "creature", id: 90, reason: "boss-out-of-time" }]);
   assert.notEqual(hopeless.lastTarget, 90);
   assert.ok(hopeless.hp > 2000, `그만둔 뒤에는 때리지 않는다 ${hopeless.hp}`);
+});
+
+// 대왕 박하지 기술(3단계부터)을 게임 규칙대로 재현한 대결. 돌진: 0.6초 준비 뒤 그 순간의 내 자리로 0.55초 동안 420px/s.
+// 점프: 0.4초 준비가 끝난 순간의 내 자리를 찍고 0.7초 뒤 착지, 착지 지점 96px 안이면 피해. 기술 사이 4초를 쉰다.
+// aware가 false면 게임이 기술 정보를 넘기지 않던 예전 감독 AI와 같다.
+function bossSkillDuel({ skill, level = 2, seconds = 30, speed = 155, hpRatio = 1, aware = true, start = { x: 420, y: 60 }, creatures = [] }) {
+  const stats = mudflatBossSkillStats(3);
+  const rotation = 1.55 * 1.5 ** (level - 1);
+  const power = 5.5 * 1.5 ** (level - 1);
+  const memory = createMudflatSupervisorMemory();
+  const boss = bossAt(start.x, start.y);
+  const player = { x: 0, y: 0, hp: 100 * hpRatio, maxHp: 100 };
+  const result = { contacts: 0, landings: 0, skills: 0, gaps: [], intents: new Set(), bossHp: boss.hp, closest: Infinity };
+  let input = { x: 0, y: 0 };
+  let clock = 0;
+  let saltHit = 0;
+  let cooldown = 0;
+  let skillGap = Infinity;
+  const dt = 1 / 60;
+  for (let elapsed = 200; elapsed < 200 + seconds && boss.hp > 0; elapsed += dt) {
+    clock -= dt;
+    if (clock <= 0) {
+      const decision = decideMudflatSupervisorMove(scene({
+        stage: 3, elapsed, player, memory, creatures: [boss, ...creatures], tongReach: 84, tongRotationSpeed: rotation, playerSpeed: speed,
+        tongAngle: elapsed * rotation, baseCamp: { x: 3000, y: 0 },
+        ...(aware ? { bossSkillIds: [skill], bossSkillStats: stats } : {}),
+      }));
+      input = { x: decision.x, y: decision.y };
+      result.intents.add(decision.intent);
+      clock = .16;
+    }
+    player.x += input.x * speed * dt;
+    player.y += input.y * speed * dt;
+    const dx = player.x - boss.x;
+    const dy = player.y - boss.y;
+    const range = Math.hypot(dx, dy) || 1;
+    let acting = false;
+    if (!boss.bossSkill) {
+      boss.bossSkillClock = (boss.bossSkillClock ?? stats.firstDelay) - dt;
+      if (boss.bossSkillClock <= 0 && range <= stats.engageRange) { boss.bossSkill = skill; boss.bossSkillPhase = 0; boss.bossSkillPrev = skill; acting = true; result.skills += 1; skillGap = Infinity; }
+    } else {
+      acting = true;
+      const before = boss.bossSkillPhase;
+      const phase = before + dt;
+      boss.bossSkillPhase = phase;
+      const crossed = (at) => before < at && phase >= at;
+      const finish = () => {
+        result.gaps.push(Math.round(skillGap));
+        boss.bossSkill = undefined; boss.bossSkillPhase = undefined; boss.chargeX = undefined; boss.chargeY = undefined; boss.jumpX = undefined; boss.jumpY = undefined;
+        boss.bossSkillClock = stats.cooldown;
+      };
+      if (skill === "charge") {
+        if (crossed(stats.charge.windup)) { boss.chargeX = dx / range; boss.chargeY = dy / range; }
+        if (phase >= stats.charge.windup) { boss.x += (boss.chargeX ?? 0) * stats.charge.speed * dt; boss.y += (boss.chargeY ?? 0) * stats.charge.speed * dt; }
+        if (phase >= stats.charge.windup + stats.charge.duration) finish();
+      } else {
+        if (crossed(stats.jump.windup)) { boss.jumpX = player.x; boss.jumpY = player.y; }
+        if (phase >= stats.jump.windup && boss.jumpX !== undefined) {
+          const step = Math.min(1, dt / Math.max(dt, stats.jump.windup + stats.jump.air - before));
+          boss.x += (boss.jumpX - boss.x) * step; boss.y += (boss.jumpY - boss.y) * step;
+        }
+        if (phase >= stats.jump.windup + stats.jump.air) {
+          skillGap = Math.hypot(player.x - boss.x, player.y - boss.y) - stats.jump.radius - 16;
+          if (skillGap <= 0) result.landings += 1;
+          finish();
+        }
+      }
+    }
+    if (!acting) { boss.x += dx / range * boss.speed * dt; boss.y += dy / range * boss.speed * dt; }
+    const airborne = boss.bossSkill === "jump" && boss.bossSkillPhase >= stats.jump.windup;
+    const gap = Math.hypot(player.x - boss.x, player.y - boss.y) - boss.size - 17;
+    if (skill === "charge" && boss.bossSkill) skillGap = Math.min(skillGap, gap);
+    if (!airborne) result.closest = Math.min(result.closest, Math.hypot(player.x - boss.x, player.y - boss.y));
+    cooldown -= dt;
+    if (!airborne && gap < 0 && cooldown <= 0) { result.contacts += 1; cooldown = .52; }
+    saltHit -= dt;
+    if (saltHit <= 0 && !airborne && Math.hypot(boss.x - player.x - Math.cos(elapsed * rotation) * 84, boss.y - player.y - Math.sin(elapsed * rotation) * 84) < boss.size + 10) { boss.hp -= power; saltHit = .22; }
+    result.bossHp = boss.hp;
+  }
+  return result;
+}
+
+test("감독 AI는 대왕 박하지의 돌진을 미리 거리를 벌린 뒤 옆으로 비켜 피한다", () => {
+  // 예전(기술 정보를 모르는 AI): 둘레를 돌던 84px에서는 방향이 정해진 뒤 무엇을 해도 따라잡혀 돌진마다 맞았다.
+  const blind = bossSkillDuel({ skill: "charge", aware: false });
+  assert.ok(blind.skills >= 4 && blind.contacts >= 3, `예전 AI는 맞는다: ${JSON.stringify({ ...blind, intents: undefined })}`);
+  for (const level of [1, 2, 3]) {
+    const duel = bossSkillDuel({ skill: "charge", level });
+    assert.ok(duel.skills >= 3, `집게 ${level}레벨 돌진 ${duel.skills}회`);
+    assert.equal(duel.contacts, 0, `집게 ${level}레벨 접촉 ${JSON.stringify(duel.gaps)}`);
+    // 스쳐 지나갈 때도 접촉 반경 바깥으로 여유가 남는다(실제 게임의 게·지형·판단 지연을 견딜 만큼).
+    assert.ok(Math.min(...duel.gaps) >= 20, `집게 ${level}레벨 간격 ${JSON.stringify(duel.gaps)}`);
+    assert.ok([...duel.intents].some((intent) => /돌진에 대비해 거리를 벌리는 중 · 대왕 박하지/.test(intent)), [...duel.intents].join(" | "));
+    assert.ok([...duel.intents].some((intent) => /돌진을 피하는 중 · 대왕 박하지/.test(intent)), [...duel.intents].join(" | "));
+  }
+  // 피하느라 자리를 비워도 쉬는 시간에는 돌아와 때린다.
+  const strong = bossSkillDuel({ skill: "charge", level: 3 });
+  assert.ok(strong.bossHp < 483 * .2, `집게 3레벨 남은 체력 ${strong.bossHp}`);
+  // 보스 곁에서 시작해도(쉬는 시간이 끝나기 직전에 다가간 경우) 맞지 않는다. 느린 걸음(장화 없음)에서도 같다.
+  assert.equal(bossSkillDuel({ skill: "charge", start: { x: 90, y: 0 } }).contacts, 0);
+  assert.equal(bossSkillDuel({ skill: "charge", speed: 140 }).contacts, 0);
+});
+
+test("감독 AI는 돌진 방향이 정해지기 전에는 멀어지고, 정해진 뒤에는 돌진 길 옆으로 비킨다", () => {
+  const stats = mudflatBossSkillStats(3);
+  const base = { stage: 3, elapsed: 205, tongReach: 84, tongRotationSpeed: 1.55, tongAngle: 0, playerSpeed: 155, bossSkillIds: ["charge"], bossSkillStats: stats };
+  // 준비 중(빨간 고리): 보스에게서 멀어진다. 평소 판단(다가가 둘레를 돈다)을 덮어쓴다.
+  const windup = decideMudflatSupervisorMove(scene({ ...base, creatures: [bossAt(150, 0, { bossSkill: "charge", bossSkillPhase: .1, bossSkillClock: 0 })] }));
+  assert.equal(windup.bossDodge, "charge");
+  assert.match(windup.intent, /돌진을 피하는 중 · 대왕 박하지/);
+  assert.ok(windup.x < -.8 && windup.urgent, JSON.stringify(windup));
+  // 달려오는 중(방향이 -x로 정해짐, 190px): 곧장 뒤로 달아나면 따라잡히므로 옆으로 비킨다.
+  const dash = decideMudflatSupervisorMove(scene({ ...base, creatures: [bossAt(190, 0, { bossSkill: "charge", bossSkillPhase: .62, bossSkillClock: 0, chargeX: -1, chargeY: 0 })] }));
+  assert.equal(dash.bossDodge, "charge");
+  assert.ok(Math.abs(dash.y) > .7, `옆으로 비킨다 ${JSON.stringify({ x: dash.x, y: dash.y })}`);
+  // 돌진이 닿지 못할 만큼 멀면(231px을 달리고 멈춘다) 곧장 멀어지는 쪽이 더 넓게 벌어진다.
+  const short = decideMudflatSupervisorMove(scene({ ...base, creatures: [bossAt(240, 0, { bossSkill: "charge", bossSkillPhase: .62, bossSkillClock: 0, chargeX: -1, chargeY: 0 })] }));
+  assert.ok(short.x < -.8, JSON.stringify({ x: short.x, y: short.y }));
+  // 쉬는 시간이 넉넉히 남았으면 평소대로 상대한다.
+  const resting = decideMudflatSupervisorMove(scene({ ...base, creatures: [bossAt(84, 0, { bossSkillClock: 3 })] }));
+  assert.equal(resting.bossDodge, undefined);
+  assert.match(resting.intent, /둘레를 돌며 채집 중/);
+  // 쉬는 시간이 끝나 가면 준비가 시작되기 전에 미리 물러난다.
+  const soon = decideMudflatSupervisorMove(scene({ ...base, creatures: [bossAt(84, 0, { bossSkillClock: .3 })] }));
+  assert.equal(soon.bossDodge, "charge");
+  assert.match(soon.intent, /돌진에 대비해 거리를 벌리는 중 · 대왕 박하지/);
+  assert.ok(soon.x < -.7, JSON.stringify(soon));
+  // 돌진이 닿지 않을 만큼 멀면(231px + 접촉 반경 밖) 하던 일을 계속한다: 구멍 위에 서서 호미질을 이어 간다.
+  const hole = { id: 390, x: 0, y: 10, kind: "clam", progress: 1.2 };
+  const far = decideMudflatSupervisorMove(scene({ ...base, player: { x: 0, y: 0, hp: 20, maxHp: 100 }, bleedSeconds: 0, clamHoles: [hole],
+    baseCampGuideShown: true, baseCamp: { x: -600, y: 0 }, elapsed: 231,
+    creatures: [bossAt(700, 0, { bossSkill: "charge", bossSkillPhase: .3, bossSkillClock: 0 })] }));
+  assert.equal(far.bossDodge, undefined);
+  // 기술이 없는 단계(1~2단계)와 아이·쉬움 모드(목록이 비어 있음)에서는 아무것도 바꾸지 않는다.
+  const noSkills = decideMudflatSupervisorMove(scene({ ...base, bossSkillIds: [], creatures: [bossAt(84, 0, { bossSkillClock: .3 })] }));
+  assert.equal(noSkills.bossDodge, undefined);
+  // 다음 기술이 돌진일 수 없으면(직전이 돌진이고 다른 기술이 있음) 미리 물러나지 않는다.
+  const other = decideMudflatSupervisorMove(scene({ ...base, bossSkillIds: ["charge", "fireball"], creatures: [bossAt(84, 0, { bossSkillClock: .3, bossSkillPrev: "charge" })] }));
+  assert.equal(other.bossDodge, undefined);
+});
+
+test("감독 AI는 대왕 박하지의 점프 공격을 착지 자리에서 벗어나 피한다", () => {
+  const blind = bossSkillDuel({ skill: "jump", aware: false });
+  assert.ok(blind.landings + blind.contacts >= 3, `예전 AI는 맞는다: ${JSON.stringify({ ...blind, intents: undefined })}`);
+  for (const level of [1, 3]) {
+    const duel = bossSkillDuel({ skill: "jump", level });
+    assert.ok(duel.skills >= 3, `점프 ${duel.skills}회`);
+    assert.equal(duel.landings, 0, `집게 ${level}레벨 착지 피해 ${JSON.stringify(duel.gaps)}`);
+    assert.equal(duel.contacts, 0, `집게 ${level}레벨 접촉`);
+    assert.ok([...duel.intents].some((intent) => /점프 공격을 피하는 중 · 대왕 박하지/.test(intent)), [...duel.intents].join(" | "));
+  }
+  // 자리가 찍힌 뒤에는 찍힌 자리에서 곧장 멀어진다: 보스에게 다가가려면 찍힌 자리를 가로질러야 할 때는 반대쪽으로 벗어난다.
+  const stats = mudflatBossSkillStats(4);
+  const jumping = { stage: 4, elapsed: 205, tongReach: 84, tongRotationSpeed: 1.55, tongAngle: 0, playerSpeed: 155, bossSkillIds: ["jump"], bossSkillStats: stats,
+    creatures: [bossAt(200, 0, { bossSkill: "jump", bossSkillPhase: .5, bossSkillClock: 0, jumpX: 0, jumpY: 0 })] };
+  const marked = decideMudflatSupervisorMove(scene({ ...jumping, player: { x: -30, y: 0 } }));
+  assert.equal(marked.bossDodge, "jump");
+  assert.ok(marked.x < -.5, JSON.stringify({ x: marked.x, y: marked.y }));
+  // 평소 판단(보스에게 다가감)이 이미 찍힌 자리에서 멀어지는 쪽이면 그대로 둔다.
+  const already = decideMudflatSupervisorMove(scene({ ...jumping, player: { x: 30, y: 0 } }));
+  assert.equal(already.bossDodge, undefined);
+  assert.ok(already.x > .8, JSON.stringify(already));
+});
+
+test("감독 AI는 체력이 낮아 대왕 박하지를 상대하지 않을 때 기술을 시작하는 거리 밖으로 물러난다", () => {
+  const stats = mudflatBossSkillStats(3);
+  const low = { stage: 3, elapsed: 205, player: { x: 0, y: 0, hp: 20, maxHp: 100 }, tongReach: 84, playerSpeed: 155, bossSkillIds: ["charge"], bossSkillStats: stats };
+  const crab = chaseCrab({ id: 71, x: -120, y: 0 });
+  const memory = createMudflatSupervisorMemory();
+  const evade = decideMudflatSupervisorMove(scene({ ...low, memory, creatures: [bossAt(300, 0), crab] }));
+  assert.equal(evade.targetKind, "boss-evade");
+  assert.match(evade.intent, /멀리 피하는 중 · 대왕 박하지/);
+  assert.ok(evade.x < -.5 && evade.urgent, JSON.stringify(evade));
+  // 한번 피하기 시작하면 기술 시작 거리(460px)보다 170px 더 멀어질 때까지 이어서 피하고, 그 밖에서는 하던 일을 한다.
+  assert.equal(decideMudflatSupervisorMove(scene({ ...low, memory, creatures: [bossAt(600, 0), crab] })).targetKind, "boss-evade");
+  assert.notEqual(decideMudflatSupervisorMove(scene({ ...low, memory, creatures: [bossAt(650, 0), crab] })).targetKind, "boss-evade");
+  assert.notEqual(decideMudflatSupervisorMove(scene({ ...low, creatures: [bossAt(560, 0), crab] })).targetKind, "boss-evade");
+  // 30초 대결: 보스가 한 번도 기술을 쓰지 못한다(돌진은 460px 안에서만 시작한다).
+  const duel = bossSkillDuel({ skill: "charge", hpRatio: .2 });
+  assert.equal(duel.contacts, 0);
+  assert.equal(duel.skills, 0, `기술 ${duel.skills}회`);
+  assert.ok(duel.closest > 400, `가장 가까웠던 거리 ${Math.round(duel.closest)}`);
+  // 체력이 넉넉하면 피하지 않고 상대한다. 기술이 없는 단계에서는 체력이 낮아도 예전과 같다(멀리 달아나지 않는다).
+  assert.notEqual(decideMudflatSupervisorMove(scene({ ...low, player: { x: 0, y: 0, hp: 80, maxHp: 100 }, creatures: [bossAt(300, 0), crab] })).targetKind, "boss-evade");
+  assert.notEqual(decideMudflatSupervisorMove(scene({ ...low, bossSkillIds: [], creatures: [bossAt(300, 0), crab] })).targetKind, "boss-evade");
+  // 귀환 알림 뒤에는 피하느라 캠프 반대쪽으로 달아나지 않는다.
+  const returning = decideMudflatSupervisorMove(scene({ ...low, elapsed: 232, baseCampGuideShown: true, baseCamp: { x: 500, y: 0 }, creatures: [bossAt(300, 200)] }));
+  assert.equal(returning.targetKind, "camp");
 });
 
 test("감독 AI는 귀환 알림이 뜨면 거의 다 잡은 대왕 박하지도 두고 돌아간다", () => {

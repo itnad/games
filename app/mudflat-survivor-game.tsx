@@ -4109,6 +4109,10 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
             clamHoles: runtime.clamHoles.filter((hole) => !runtime.hoeBots.some((unit) => unit.targetHoleId === hole.id)),
             bleedSeconds: runtime.bleedSeconds,
             contactDamage: (runtime.mode === "normal" ? 9 : 7) + stageStats.contactDamageBonus + Math.floor(runtime.elapsed / 70),
+            // 대왕 박하지 기술(3단계부터): 돌진·점프 공격을 내다보고 피할 수 있게 이 단계의 기술 목록과 수치를 넘긴다.
+            // 기술 상태(준비 시간·쉬는 시간·돌진 방향·착지 지점)는 생물 정보에 들어 있다.
+            bossSkillIds: runtime.mode === "normal" ? mudflatBossSkills(runtime.stage) : [],
+            bossSkillStats: mudflatBossSkillStats(runtime.stage),
             pickupRadius: mudflatPickupRadius(runtime.levels.basket ?? 0, runtime.equipment.cooler ?? 0),
             rockerLevel: runtime.levels.rocker ?? 0,
             rockReach: mudflatTongStats(runtime.levels.tongs ?? 1).reach,
