@@ -353,6 +353,8 @@ type SupervisorDecisionState = {
   flipWindowStarted: number; flipCount: number; lastMovementWarningAt: number;
   // 직전 프레임에 실제로 적용된 이동 속도(px/s): 쫓아오는 목표와 후퇴 속도를 맞추는 데 쓴다.
   playerSpeed: number;
+  // 지금 목표가 출혈을 멈추려는 호미질인가(이때는 움직이면서도 판다).
+  bleedCure: boolean;
   // 감독 AI의 판단 사이 기억(계획한 경로, 진전 기록, 잠시 포기한 목표, 추격 중인 게의 체력 기록).
   memory: ReturnType<typeof createMudflatSupervisorMemory>;
 };
@@ -364,6 +366,7 @@ const createSupervisorDecisionState = (): SupervisorDecisionState => ({
   desiredDistance: 0, danger: 0, targetPoint: null,
   flipWindowStarted: 0, flipCount: 0, lastMovementWarningAt: -Infinity,
   playerSpeed: 0,
+  bleedCure: false,
   memory: createMudflatSupervisorMemory(),
 });
 
@@ -4104,6 +4107,8 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
             rocks: runtime.rocks,
             fallingRocks: runtime.fallingRocks,
             clamHoles: runtime.clamHoles.filter((hole) => !runtime.hoeBots.some((unit) => unit.targetHoleId === hole.id)),
+            bleedSeconds: runtime.bleedSeconds,
+            contactDamage: (runtime.mode === "normal" ? 9 : 7) + stageStats.contactDamageBonus + Math.floor(runtime.elapsed / 70),
             pickupRadius: mudflatPickupRadius(runtime.levels.basket ?? 0, runtime.equipment.cooler ?? 0),
             rockerLevel: runtime.levels.rocker ?? 0,
             rockReach: mudflatTongStats(runtime.levels.tongs ?? 1).reach,
@@ -4195,6 +4200,7 @@ export function MudflatSurvivorGame({ onExit }: ExitProps) {
           if (decisionState.intent !== decision.intent) {
             decisionState.intent = decision.intent;
           }
+          decisionState.bleedCure = Boolean(decision.bleedCure);
           if (previousIntent !== decision.intent || previousTargetKind !== decision.targetKind || previousTargetId !== decision.targetId) {
             appendSupervisorEvent("decision", `${decision.targetKind} · ${decision.intent}`, runtime);
           }

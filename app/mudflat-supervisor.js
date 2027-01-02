@@ -63,6 +63,15 @@ const DIG_KEEP_MARGIN = .1;          // 시작한 호미질은 이 여유만 남
 const BOSS_SYNC_GAIN = 2.5;          // 집게가 보스 위에 있을 때, 중심에서 벗어난 각도를 되돌리는 세기(1/s)
 const BOSS_GIVE_UP_SECONDS = 9;      // 이만큼 상대해 본 뒤, 돌아가야 할 때까지 잡을 속도가 안 나오면 그만둔다
 const BOSS_GIVE_UP_RATIO = 1.8;      // 남은 체력이 "지금 속도 × 남은 시간"의 이 배수를 넘으면 가망 없음
+const BLEED_SEARCH_RANGE = 1100;     // 출혈 중에는 평소(720)보다 먼 구멍까지 지혈하러 간다
+const BLEED_WORTH_MARGIN = 1;        // 걸어가서 파는 시간이 남은 출혈 시간보다 이만큼(초) 이상 짧아야 간다
+const BLEED_KEEP_SECONDS = 1.5;      // 가던(파던) 구멍은 다른 구멍이 출혈 이만큼(초)어치 이상 이득이어야 바꾼다
+const BLEED_TERRAIN_SECONDS = 1.2;   // 물골·깊은 펄 안의 구멍은 출혈 이만큼(초 × 지형 위험)어치 손해로 본다
+const BLEED_DAMAGE_RATIO = .01;      // 출혈 1초 피해 = 최대 체력의 1% (엔진 mudflatBleedDamage와 같은 값)
+const BLEED_CONTACT_COOLDOWN = .52;  // 접촉 피해가 다시 들어오는 간격(초). 게가 여럿 닿아도 이 간격에 한 번만 맞는다
+const BLEED_DEFAULT_CONTACT_DAMAGE = 12; // 게임이 접촉 피해량을 넘겨주지 않았을 때의 짐작 값
+const BLEED_TANK_BENEFIT = 1.5;      // 맞으면서 팔 때는 멈추는 출혈 피해가 맞는 피해의 이 배수 이상이어야 한다
+const BLEED_TANK_HP_FLOOR = .2;      // 맞으면서 판 뒤에도 체력이 최대 체력의 이 비율 넘게 남아야 한다
 const BOSS_MIN_HP_RATIO = .3;        // 내 체력이 이 비율 아래면 대왕 박하지를 상대하지 않는다
 const BOSS_DEADLINE = MUDFLAT_RUN_SECONDS - MUDFLAT_RETURN_GUIDE_SECONDS; // 귀환 알림이 뜨면 대왕 박하지를 두고 돌아간다
 const CAMP_RUSH_SLACK = 3;           // 밀물까지 남은 시간에서 직선 귀환 시간을 뺀 여유가 이보다 적으면 게를 스치며 곧장 간다
@@ -217,8 +226,46 @@ function targetForState(state, memory) {
   };
   const lockedHoleId = state.lockedTargetKind === "clam" ? state.lockedTargetId : null;
   const holeMargin = (hole) => (hole.progress > 0 || hole.id === lockedHoleId) ? DIG_KEEP_MARGIN : DIG_START_MARGIN;
+  // 지혈 계획: 출혈 중에 이 구멍을 파러 가면 얻는 것(멈추는 출혈 피해)과 잃는 것(호미질을 끝내기 전에 닿는 일반 게의 접촉 피해)을
+  // 체력으로 셈한다. 복어·보스·채집 불가 생물은 평소와 같이 넓게 비워야 한다(닿으면 출혈이 다시 시작된다).
+  // 평소 판정(holeIsWorkable)은 "아무도 닿지 못한다"만 통과시켜, 게가 계속 쫓아오는 단계에서는 출혈이 끝날 때까지 한 번도 파지 못했다.
+  const bleedSeconds = Math.max(0, Number(state.bleedSeconds) || 0);
+  const bleedCurePlan = (hole) => {
+    const range = distance(state.player, hole);
+    if (bleedSeconds <= 0 || range > BLEED_SEARCH_RANGE || !holeHasClearApproach(hole)) return null;
+    const walk = Math.max(0, range - 24);
+    const stand = range <= 30 ? state.player
+      : { x: hole.x + (state.player.x - hole.x) / range * 24, y: hole.y + (state.player.y - hole.y) / range * 24 };
+    const digLeft = Math.max(0, (hole.kind === "gaebul" ? GAEBUL_DIG_SECONDS : CLAM_DIG_SECONDS) - (hole.progress || 0));
+    const seconds = walk / playerSpeed + digLeft + DIG_KEEP_MARGIN;
+    if (seconds + BLEED_WORTH_MARGIN >= bleedSeconds || !returnOpportunityFits(stand, digLeft)) return null;
+    let firstContact = Infinity;
+    for (const item of state.creatures) {
+      if (!liveCreature(item)) continue;
+      const approach = Math.max(0, approachSpeed(memory, item));
+      const gap = distance(stand, item) - item.size - CONTACT_MARGIN;
+      if (isHighRisk(item)) {
+        if (gap <= Math.max(170, approach >= KITE_MIN_APPROACH ? approach * seconds + 40 : 0)) return null;
+        continue;
+      }
+      // 쫓아오는 게는 지금 속도로 그 자리에 닿는 때, 쫓아오지 않는 생물은 자리에 겹쳐 있을 때만(내가 도착하는 때부터) 닿는다.
+      const arrival = approach >= KITE_MIN_APPROACH ? Math.max(0, gap - 6) / approach : gap > 20 ? Infinity : walk / playerSpeed;
+      firstContact = Math.min(firstContact, arrival);
+    }
+    const maxHp = Math.max(1, Number(state.player.maxHp) || 100);
+    const hp = (Number(state.player.hp) || 0) > 0 ? Number(state.player.hp) : maxHp;
+    const hits = seconds > firstContact ? Math.ceil((seconds - firstContact) / BLEED_CONTACT_COOLDOWN) : 0;
+    const cost = hits * Math.max(1, Number(state.contactDamage) || BLEED_DEFAULT_CONTACT_DAMAGE);
+    const saved = (bleedSeconds - seconds) * BLEED_DAMAGE_RATIO * maxHp;
+    // 맞으면서 파는 것은 멈추는 출혈 피해가 맞는 피해보다 넉넉히 크고, 다 맞고도 체력이 남을 때만 한다.
+    if (hits > 0 && (saved < cost * BLEED_TANK_BENEFIT || hp - cost - seconds * BLEED_DAMAGE_RATIO * maxHp < maxHp * BLEED_TANK_HP_FLOOR)) return null;
+    const terrain = Math.max(0, Number(state.terrainRisk?.(hole)) || 0) * BLEED_TERRAIN_SECONDS * BLEED_DAMAGE_RATIO * maxHp;
+    const keep = hole.id === lockedHoleId || (hole.progress || 0) > 0 ? BLEED_KEEP_SECONDS * BLEED_DAMAGE_RATIO * maxHp : 0;
+    return { hole, seconds, hits, net: saved - cost - terrain + keep };
+  };
   for (const hole of state.clamHoles) {
-    if (hole.progress > 0 && !holeIsWorkable(hole, DIG_KEEP_MARGIN)) memory.blocked.set(targetKey("clam", hole), state.elapsed + 1.25);
+    // 파던 구멍이 더는 안전하지 않으면 잠시 내려놓는다. 맞으면서 끝내기로 한 지혈 호미질은 내려놓지 않는다.
+    if (hole.progress > 0 && !holeIsWorkable(hole, DIG_KEEP_MARGIN) && !bleedCurePlan(hole)) memory.blocked.set(targetKey("clam", hole), state.elapsed + 1.25);
   }
   const safeHoles = state.clamHoles.filter((hole) => distance(state.player, hole) <= MUDFLAT_SUPERVISOR_CLAM_SEARCH_RANGE
     && holeHasClearApproach(hole) && allowed("clam", hole) && holeIsWorkable(hole, holeMargin(hole)));
@@ -285,6 +332,28 @@ function targetForState(state, memory) {
     .map((item) => ({ item, eta: (distance(state.player, item) - (item.size + CONTACT_MARGIN)) / approachSpeed(memory, item) }))
     .filter((entry) => entry.eta < KITE_ENGAGE_SECONDS)
     .sort((left, right) => left.eta - right.eta)[0];
+
+  // 지혈 우선: 출혈 중이면(복어·대왕 박하지 접촉) 보스·경험치·게·바위보다 먼저, 계산상 이득인 구멍 가운데 가장 이득이 큰
+  // 구멍으로 달려가 호미질을 끝낸다. 직접 호미질을 끝내면 진흙 지혈로 출혈이 멈춘다(호미봇이 맡은 구멍은 목록에 없다).
+  // 캠프 급귀환·돌발 물살 대피는 이보다 위에서 이미 골랐다. 이득인 구멍이 없으면 아래의 평소 판단으로 넘어간다.
+  if (bleedSeconds > 0) {
+    const cure = state.clamHoles
+      .filter((hole) => allowed("clam", hole))
+      .map((hole) => bleedCurePlan(hole))
+      .filter(Boolean)
+      .reduce((best, plan) => !best || plan.net > best.net ? plan : best, null);
+    if (cure) {
+      const digging = (cure.hole.progress ?? 0) > 0 && distance(state.player, cure.hole) <= 48;
+      return {
+        // 호미질 반경 가장자리(48px)에 서지 않고 구멍 가까이(30px)까지 들어가 선다: 지혈 중에는 걸으면서도 파므로 손해가 없고,
+        // 바람에 밀려도 반경을 벗어나(진행 초기화) 다시 시작하는 일이 줄어든다.
+        ...clamTarget(cure.hole, false), hurry: true, bleedCure: true,
+        // 게에게 맞을 것을 감수한 구멍: 귀환 급행처럼 게 곁을 스쳐 지나가고, 호미질 자리에서는 일반 게의 접촉으로 멈추지 않는다.
+        ...(cure.hits > 0 ? { rush: true, crowdSoft: { range: 10, weight: 4 }, tank: true } : {}),
+        intent: !digging && distance(state.player, cure.hole) > 30 ? "지혈하러 구멍으로 이동 중" : "진흙 지혈 호미질 중",
+      };
+    }
+  }
 
   // 대왕 박하지: 나타나면 바로 다가가 집게 회전에 맞춰 둘레를 돌며 상대한다(귀환 알림 전까지만).
   // 가만히 서서 맞히면 집게가 한 바퀴에 잠깐만 닿아 240초 안에 잡을 수 없다. 돌진 복어가 닿을 거리면 복어부터 상대한다.
@@ -507,6 +576,8 @@ function hazardPenalty(point, state, target, routed = false) {
     // 물러나며 상대하는 복어·보스(와 귀환·대피 때 쫓아오는 위험 생물)는 넓은 위험 벽 대신 접촉 반경 바로 바깥만 막는다.
     const kited = Boolean(target.kiteIds?.has(creature.id));
     const highRisk = !kited && (creature.uncollectible || creature.type === "pufferfish" || creature.boss);
+    // 맞으면서 끝내는 지혈 호미질 자리: 일반 게의 접촉은 이미 셈에 넣었으므로 자리를 뜨는 이유로 보지 않는다.
+    if (target.ignoreOrdinary && !highRisk && !kited) continue;
     const clearance = creature.size + (kited ? CONTACT_MARGIN + KITE_CONTACT_PAD : highRisk ? 104 : target.rush ? CONTACT_MARGIN + 3 : 25);
     const gap = distance(point, creature) - clearance;
     if (gap <= 0) {
@@ -772,7 +843,7 @@ export function decideMudflatSupervisorMove(state) {
   // 호미질 자리는 "끝낼 때까지 아무도 닿지 못한다"는 판정을 이미 통과했다. 멀리 있는 게들의 무리 벌점 합으로 다시 막지 않고,
   // 바위·운석·접촉 반경 안으로 들어온 생물만 본다.
   const digSpot = target.kind === "clam" && targetDistance <= 48;
-  const canHoldPosition = (digSpot ? hazardPenalty(state.player, state, { ...target, crowdSoft: { range: 0, weight: 0 } }, routed) : currentDanger) < 1000;
+  const canHoldPosition = (digSpot ? hazardPenalty(state.player, state, { ...target, crowdSoft: { range: 0, weight: 0 }, ignoreOrdinary: Boolean(target.tank) }, routed) : currentDanger) < 1000;
   if (!canHoldPosition && digSpot) {
     memory.blocked.set(target.key, elapsed + 1.25);
   }
@@ -780,7 +851,7 @@ export function decideMudflatSupervisorMove(state) {
   const band = target.kind === "creature" ? target.band : null;
   const inBand = band ? targetDistance >= band.inner && targetDistance <= band.outer : false;
   const stay = (extra = {}) => ({
-    x: 0, y: 0, intent: target.intent, targetKind: target.kind,
+    x: 0, y: 0, intent: target.intent, targetKind: target.kind, bleedCure: Boolean(target.bleedCure),
     targetId: target.targetId ?? null, targetPoint: target.point,
     targetDistance, desiredDistance: target.desiredDistance, danger: currentDanger, urgent: false, released, ...extra,
   });
@@ -877,7 +948,7 @@ export function decideMudflatSupervisorMove(state) {
       x: chosen.direction.x * chosen.magnitude,
       y: chosen.direction.y * chosen.magnitude,
       intent: arc > 0 ? target.intent : `${creature.name}에게 다가가는 중`,
-      targetKind: target.kind,
+      targetKind: target.kind, bleedCure: Boolean(target.bleedCure),
       targetId: target.targetId ?? null,
       targetPoint: target.point,
       targetDistance,
@@ -983,7 +1054,7 @@ export function decideMudflatSupervisorMove(state) {
       x: direction.x * magnitude,
       y: direction.y * magnitude,
       intent: escaping ? `거리를 벌리는 중 · ${creature.name}` : target.intent,
-      targetKind: target.kind,
+      targetKind: target.kind, bleedCure: Boolean(target.bleedCure),
       targetId: target.targetId ?? null,
       targetPoint: target.point,
       targetDistance,
@@ -1080,7 +1151,7 @@ export function decideMudflatSupervisorMove(state) {
     x: direction.x * speedScale,
     y: direction.y * speedScale,
     intent,
-    targetKind: target.kind,
+    targetKind: target.kind, bleedCure: Boolean(target.bleedCure),
     targetId: target.targetId ?? null,
     targetPoint: target.point,
     targetDistance,
@@ -1097,5 +1168,8 @@ export function decideMudflatSupervisorMove(state) {
  * 걷는 중에는 파지 않는다: 지나가는 구멍마다 진행이 생기면 "파던 구멍 먼저 끝내기" 판단이 AI를 구멍마다 붙잡는다.
  */
 export function mudflatSupervisorCanDig(decision) {
+  // 지혈하러 간 구멍에서는 움직이면서도 판다: 바람 단계에서는 밀려난 만큼 다시 걸어 들어가야 하는데, 멈춰 있을 때만 파면
+  // 걸음을 뗄 때마다 진행이 초기화되어 50초 출혈이 끝날 때까지 호미질을 끝내지 못했다.
+  if (decision?.bleedCure) return true;
   return Math.hypot(decision?.x ?? 0, decision?.y ?? 0) <= .05;
 }

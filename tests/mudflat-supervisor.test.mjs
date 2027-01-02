@@ -1120,3 +1120,73 @@ test("감독모드 로그는 초기 상태와 순번을 보존하며 최대 길�
   assert.equal(exported.entries.at(-1).sequence, MUDFLAT_SUPERVISOR_LOG_LIMIT + 5);
   assert.equal(exported.exportedAt, new Date(1000).toISOString());
 });
+
+test("감독 AI는 출혈 중이면 경험치·게보다 먼저 지혈할 구멍으로 달려간다", () => {
+  const hole = { id: 91, x: 300, y: 0, kind: "clam", progress: 0 };
+  const reward = { id: 92, x: -120, y: 0, xp: 7, phase: "idle" };
+  // 출혈이 없으면 예전처럼 가까운 경험치부터 줍는다.
+  assert.equal(decideMudflatSupervisorMove(scene({ pickups: [reward], clamHoles: [hole] })).targetKind, "pickup");
+  const cure = decideMudflatSupervisorMove(scene({ pickups: [reward], clamHoles: [hole], bleedSeconds: 40 }));
+  assert.equal(cure.targetKind, "clam");
+  assert.equal(cure.targetId, 91);
+  assert.equal(cure.intent, "지혈하러 구멍으로 이동 중");
+  assert.equal(cure.bleedCure, true);
+  assert.ok(cure.x > .95 && cure.urgent, `전속력으로 구멍 쪽: ${JSON.stringify(cure)}`);
+  // 걸어가서 파는 것(약 3.9초)보다 출혈이 먼저 끝나면 가지 않는다.
+  assert.equal(decideMudflatSupervisorMove(scene({ pickups: [reward], clamHoles: [hole], bleedSeconds: 4 })).targetKind, "pickup");
+  // 귀환이 급하면 지혈보다 캠프가 먼저다.
+  const rush = decideMudflatSupervisorMove(scene({ clamHoles: [hole], bleedSeconds: 40, baseCampGuideShown: true, elapsed: 236, baseCamp: { x: -700, y: 0 } }));
+  assert.equal(rush.targetKind, "camp");
+});
+
+test("감독 AI는 지혈할 때도 복어 곁의 구멍은 고르지 않고, 안전한 구멍 가운데 가장 빨리 끝낼 구멍을 고른다", () => {
+  const near = { id: 93, x: 120, y: 0, kind: "clam", progress: 0 };
+  const far = { id: 94, x: -360, y: 0, kind: "clam", progress: 0 };
+  // 다가오지 않는 복어가 가까운 구멍 옆(100px)에 있다: 넓게(170px) 비워야 하므로 먼 구멍으로 간다.
+  const puffer = { id: 95, type: "pufferfish", name: "복어", x: 220, y: 0, hp: 118, xp: 7, score: 68, size: 17.6, movement: "oval", speed: 0 };
+  const guarded = decideMudflatSupervisorMove(scene({ creatures: [puffer], clamHoles: [near, far], bleedSeconds: 40, memory: createMudflatSupervisorMemory() }));
+  assert.equal(guarded.targetKind, "clam");
+  assert.equal(guarded.targetId, 94);
+  // 복어가 없으면 가까운 구멍이 더 빨리 끝난다.
+  assert.equal(decideMudflatSupervisorMove(scene({ clamHoles: [near, far], bleedSeconds: 40 })).targetId, 93);
+  // 고를 구멍이 하나도 없으면 평소 판단으로 넘어간다(복어와 거리를 지킨다).
+  const none = decideMudflatSupervisorMove(scene({ creatures: [puffer], clamHoles: [near], bleedSeconds: 40, memory: createMudflatSupervisorMemory() }));
+  assert.notEqual(none.targetKind, "clam");
+  assert.equal(Boolean(none.bleedCure), false);
+});
+
+test("감독 AI는 지혈 호미질 자리에서 서서 파고, 바람에 밀려 다시 걸어 들어가는 동안에도 판다", () => {
+  const digging = { id: 96, x: 12, y: 0, kind: "clam", progress: .7 };
+  const hold = decideMudflatSupervisorMove(scene({ clamHoles: [digging], bleedSeconds: 30 }));
+  assert.equal(hold.intent, "진흙 지혈 호미질 중");
+  assert.equal(Math.hypot(hold.x, hold.y), 0);
+  assert.equal(mudflatSupervisorCanDig(hold), true);
+  // 호미질 반경(48px) 안에서 밀려난 자리: 구멍 쪽으로 걸으면서도 호미질이 이어진다.
+  const pushed = decideMudflatSupervisorMove(scene({ player: { x: -30, y: 0 }, clamHoles: [digging], bleedSeconds: 30 }));
+  assert.equal(pushed.bleedCure, true);
+  assert.ok(pushed.x > .2, JSON.stringify(pushed));
+  assert.equal(mudflatSupervisorCanDig(pushed), true);
+  // 지혈 목표가 아니면 걷는 중에는 예전처럼 파지 않는다.
+  assert.equal(mudflatSupervisorCanDig({ targetKind: "clam", x: .6, y: 0, bleedCure: false }), false);
+});
+
+test("감독 AI는 멈추는 출혈 피해가 맞는 피해보다 넉넉히 클 때만 게에게 맞으면서 지혈 호미질을 끝낸다", () => {
+  const hole = { id: 97, x: 10, y: 0, kind: "clam", progress: .2 };
+  // 쫓아오는 게가 0.3초쯤 뒤에 닿는다: 남은 호미질 1.9초 동안 4번 맞는다(접촉 피해 15 × 4 = 60).
+  const crab = () => ({ id: 98, type: "crab", name: "칠게", x: 70, y: 0, hp: 40, xp: 2, score: 10, size: 14, movement: "chase", speed: 70 });
+  const state = (player, extra = {}) => scene({ player: { x: 0, y: 0, ...player }, creatures: [crab()], clamHoles: [hole], bleedSeconds: 45, contactDamage: 15, tongReach: 84, memory: createMudflatSupervisorMemory(), ...extra });
+  // 최대 체력 400: 멈추는 출혈(약 43초 × 4 = 172)이 맞는 피해의 1.5배(90)를 넘고 체력도 남는다 → 맞으면서 판다.
+  const tank = decideMudflatSupervisorMove(state({ hp: 400, maxHp: 400 }));
+  assert.equal(tank.bleedCure, true, JSON.stringify(tank));
+  assert.equal(tank.targetId, 97);
+  // 게가 이미 닿아 있어도 자리를 뜨지 않는다(일반 게의 접촉은 셈에 넣었다).
+  const touching = decideMudflatSupervisorMove({ ...state({ hp: 400, maxHp: 400 }), creatures: [{ ...crab(), x: 24 }] });
+  assert.equal(touching.bleedCure, true);
+  assert.equal(Math.hypot(touching.x, touching.y), 0, JSON.stringify(touching));
+  // 최대 체력 100: 멈추는 출혈(약 43)이 맞는 피해(60)보다 작다 → 맞으면서 파지 않는다.
+  assert.equal(Boolean(decideMudflatSupervisorMove(state({ hp: 100, maxHp: 100 })).bleedCure), false);
+  // 체력이 얼마 없으면(400 중 120) 다 맞고 나서 최대 체력의 20%가 남지 않는다 → 파지 않는다.
+  assert.equal(Boolean(decideMudflatSupervisorMove(state({ hp: 120, maxHp: 400 })).bleedCure), false);
+  // 출혈이 곧 끝나면(6초) 얻는 것이 적다 → 파지 않는다.
+  assert.equal(Boolean(decideMudflatSupervisorMove(state({ hp: 400, maxHp: 400 }, { bleedSeconds: 6 })).bleedCure), false);
+});
